@@ -55,8 +55,8 @@ test-ptycho = { cmd = "python -m pytest -q ptycho/test_ptycho.py", depends-on = 
 cuda = ["cuda"]
 
 [activation.env]
-# Blocks run as scripts and import the device library from the project root.
-PYTHONPATH = "$PIXI_PROJECT_ROOT"
+# Blocks run as scripts and import the device library from the project root, and the simulator.
+PYTHONPATH = "$PIXI_PROJECT_ROOT:$PIXI_PROJECT_ROOT/vendor/eiger-simulator"
 
 [tasks]
 configure = "cmake -GNinja -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo"
