@@ -107,13 +107,15 @@ class Launcher:
         self.box(name.split("/")[-1] if name.split("/")[-1] != "1" else program.stem, pid,
                  name if publishes else None, properties.get("upstream"), controls=name)
 
-    def box(self, title, pid=None, device=None, upstream=None, controls=None):
+    def box(self, title, pid=None, device=None, upstream=None, controls=None, command=None, options=None):
         """Gives a program, or a device that runs elsewhere, a box in the live view.
 
-        `device` has its images shown; `controls`, a device of ours, has its settings shown.
+        `device` has its images shown; `controls`, a device of ours, has its settings shown. A program
+        with a `command` can be run again from the view, with its `options` as --name value, of which
+        the numbers can be changed there.
         """
         self.boxes.append({"title": title, "pid": pid, "device": device, "upstream": upstream,
-                           "controls": controls or device})
+                           "controls": controls or device, "command": command, "options": options or {}})
 
     def view(self, port):
         """Starts the live view of all boxes so far."""

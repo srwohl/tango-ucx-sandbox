@@ -245,20 +245,38 @@ class Pipe:
 
 
 _shown = 0
+_skipped = None  # the last content that came too soon after the one before
 
 
 def show(text, points=(), truth=()):
-    """Shows a text, and a path of (x, y) points, in this program's box of the live view."""
-    global _shown
+    """Shows a text, and a path of (x, y) points, in this program's box of the live view.
+
+    At most five times a second. What comes sooner is kept, and shown when the series ends, so that a
+    box ends on the last word, such as the final count.
+    """
+    global _shown, _skipped
     directory = os.environ.get("TANGO_UCX_TRACE_DIR")
-    if not directory or time.monotonic() < _shown + 0.2:
+    if not directory:
         return
-    _shown = time.monotonic()
-    path = Path(directory, f"{os.getpid()}.json")
     content = {"text": text, "points": [(float(x), float(y)) for x, y in points],
                "truth": [(float(x), float(y)) for x, y in truth]}
+    if time.monotonic() < _shown + 0.2:
+        _skipped = content
+        return
+    _write(directory, content)
+
+
+def _write(directory, content):
+    global _shown, _skipped
+    _shown, _skipped = time.monotonic(), None
+    path = Path(directory, f"{os.getpid()}.json")
     path.with_suffix(".new").write_text(json.dumps(content))
     path.with_suffix(".new").replace(path)
+
+
+def _show_skipped():
+    if _skipped is not None and os.environ.get("TANGO_UCX_TRACE_DIR"):
+        _write(os.environ["TANGO_UCX_TRACE_DIR"], _skipped)
 
 
 def _wait(pipe, seconds):
@@ -278,6 +296,7 @@ def serve(series, class_name, settings={}):
     def call(native):
         try:
             series(Pipe(native))
+            _show_skipped()
         except Waiting as error:
             return str(error)
         except Stopping:

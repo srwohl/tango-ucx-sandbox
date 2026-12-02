@@ -38,7 +38,7 @@ const ofDevice = name => BOXES.find(b => b.device === name);
 const session = k => sessions[k] ||= { k, ring: [], batches: {}, sent: 0, credited: 0, skipped: 0 };
 // The box that sends in a session. A device that does not trace is known by its instance or as the upstream.
 const sender = s => boxOf(pubs[s.instance]?.pid) || BOXES.find(b => s.instance && state.devices[b.device]?.instance === s.instance)
-  || ofDevice(boxOf(s.pid)?.upstream);
+  || ofDevice(boxOf(s.pid)?.upstream?.split(',')[0]);
 
 // What each trace event does to the slots and rings. k is the instance or the session.
 const slot = e => pubs[e.k]?.slots[e.c];
@@ -107,17 +107,18 @@ function drawBox(box) {
   rect(box.x, 12, WIDTH, H - 24, '#fbfcfe', pressed ? '#c0392b' : '#c9d3de', 10, pressed ? 3 : 1);
   text(box.title, x, 38, { size: 17, weight: 700 });
   const count = device.published == null ? '' : `${device.published} frames published`;
-  text(pressed ? 'PRESSURE. waits for a subscriber' : count, box.x + WIDTH - 16, 38, { size: 12, align: 'right', weight: pressed ? 700 : 400, color: pressed ? '#c0392b' : '#526174' });
   text(box.device || '', x, 54, { size: 11, color: '#8a97a6' });
   const px = box.x + (WIDTH - SIDE) / 2, pic = pictures[box.device];
   if (shown?.points.length) plot(box, shown, px, 64);
   else {
     rect(px, 64, SIDE, SIDE, '#0c1118');
     if (pic) { const k = Math.min(SIDE / pic.w, SIDE / pic.h); ctx.imageSmoothingEnabled = false; ctx.drawImage(pic.canvas, px + (SIDE - pic.w * k) / 2, 64 + (SIDE - pic.h * k) / 2, pic.w * k, pic.h * k); }
-    else text(device.problem ? 'waiting for frames' : 'no image yet', px + SIDE / 2, 64 + SIDE / 2, { color: '#8a97a6', align: 'center' });
+    else text(device.opaque ? 'compressed frames, not shown' : device.problem ? 'waiting for frames' : 'no image yet', px + SIDE / 2, 64 + SIDE / 2, { color: '#8a97a6', align: 'center' });
   }
   if (pic) text(`frame ${pic.index} · ${pic.shape[1]} × ${pic.shape[0]}`, px + 6, 64 + SIDE - 8, { size: 11, color: '#dfe7f0' });
   let y = 64 + SIDE + 18;
+  // Under the image, where a narrow box has room for it.
+  if (pressed || count) { text(pressed ? 'PRESSURE. waits for a subscriber' : count, x, y, { size: 12, weight: pressed ? 700 : 400, color: pressed ? '#c0392b' : '#526174', max: inner }); y += 16; }
   if (shown) shown.text.split(', ').reduce((lines, part) => { const last = lines.at(-1); if (last && (last + part).length < WIDTH / 7.5) lines[lines.length - 1] = `${last}, ${part}`; else lines.push(part); return lines; }, [])
     .forEach(line => { text(line, x, y, { size: 12, weight: 600, max: inner }); y += 16; });
   box.ring.length = box.slots.length = box.viewer.length = 0;
@@ -153,7 +154,10 @@ function draw(now) {
   const scale = innerWidth / W, dpr = devicePixelRatio || 1, canvas = $('canvas'), w = Math.round(innerWidth * dpr), h = Math.round(H * scale * dpr);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; canvas.style.height = H * scale + 'px'; }
   ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-  for (const box of BOXES) { const from = ofDevice(box.upstream); if (from) { ctx.beginPath(); ctx.moveTo(from.x + WIDTH, 64 + SIDE / 2); ctx.lineTo(box.x, 64 + SIDE / 2); ctx.strokeStyle = '#b4c3d4'; ctx.lineWidth = 2; ctx.stroke(); } }
+  // An arrow from each upstream device; several when the upstream is a set of instances, such as pullers.
+  for (const box of BOXES) for (const from of (box.upstream || '').split(',').map(ofDevice).filter(Boolean)) {
+    ctx.beginPath(); ctx.moveTo(from.x + WIDTH, 64 + SIDE / 2); ctx.lineTo(box.x, 64 + SIDE / 2); ctx.strokeStyle = '#b4c3d4'; ctx.lineWidth = 2; ctx.stroke();
+  }
   BOXES.forEach(drawBox); drawFlying(now);
   requestAnimationFrame(draw);
 }
@@ -165,7 +169,7 @@ events.onopen = () => { $('live').className = 'on'; $('live').textContent = 'liv
 events.onerror = () => { $('live').className = ''; $('live').textContent = 'reconnecting'; };
 events.addEventListener('past', whenLive(applyPast));
 events.addEventListener('trace', whenLive(apply));
-events.addEventListener('state', whenLive(d => { state = d; syncSettings(); }));
+events.addEventListener('state', whenLive(d => { state = d; syncSettings(); syncRuns(); }));
 events.addEventListener('image', whenLive(d => {
   const pic = pictures[d.device] ||= { canvas: document.createElement('canvas') }, bytes = atob(d.data), image = new ImageData(d.w, d.h);
   for (let i = 0; i < bytes.length; i++) { const v = bytes.charCodeAt(i); image.data[4 * i] = image.data[4 * i + 1] = image.data[4 * i + 2] = v; image.data[4 * i + 3] = 255; }
@@ -173,6 +177,23 @@ events.addEventListener('image', whenLive(d => {
   Object.assign(pic, { w: d.w, h: d.h, shape: d.shape, index: d.index });
 }));
 $('freeze').onchange = () => { if (!$('freeze').checked) { pending.forEach(f => f()); pending = []; flying = []; } };
+// A panel for each program the view can run again, such as a detector's scan: its numbers and a button.
+const runs = {};
+for (const box of BOXES.filter(b => b.command)) {
+  const set = Object.assign(document.createElement('fieldset'), { innerHTML: `<legend>${box.title}</legend>` }), inputs = {};
+  for (const [name, value] of Object.entries(box.options)) {
+    if (typeof value !== 'number') continue;
+    const label = document.createElement('label'), input = Object.assign(document.createElement('input'), { type: 'number', value, step: 'any' });
+    label.append(name, input); set.append(label); inputs[name] = input;
+  }
+  const button = Object.assign(document.createElement('button'), { textContent: `Run ${box.title}` }), status = document.createElement('output');
+  button.onclick = () => fetch('/run', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ program: box.title, options: Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, +i.value])) }) })
+    .then(r => { status.textContent = r.ok ? 'started' : r.status === 409 ? 'still running' : 'refused'; });
+  set.append(button, ' ', status); $('settings').prepend(set); runs[box.title] = status;
+}
+function syncRuns() { for (const [title, text] of Object.entries(state.runs ?? {})) if (runs[title]) runs[title].textContent = text; }
+
 // A slider for every setting a device declares, such as a camera's fps and every device's delay_ms.
 const sliders = {}, shown = v => +(+v).toPrecision(3);
 function syncSettings() {

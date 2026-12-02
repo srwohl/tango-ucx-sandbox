@@ -42,3 +42,4 @@ period = 0.005                 # seconds per frame: 200 frames/s
 scans = 1
 once = true
 show = true
+button = true                  # the live view can run it again, with other numbers

@@ -48,3 +48,4 @@ period = 0.1                   # seconds per frame
 scans = 1
 once = true
 show = true
+button = true                  # the live view can run it again, with other numbers

@@ -13,7 +13,7 @@ BUDGET_MIB = 8  # of each device that does not set budget_mib. Large images need
 HERE = Path(__file__).parent
 # Keys of a recipe entry that the launcher reads. All others become Tango properties of a device, or
 # --key value options of a program.
-LAUNCH = {"block", "program", "device", "show", "publishes", "once", "instances"}
+LAUNCH = {"block", "program", "device", "show", "publishes", "once", "instances", "button"}
 
 
 def value(text):
@@ -98,11 +98,13 @@ def main():
             properties = {key: v for key, v in entry.items() if key not in LAUNCH}
             if "program" in entry:
                 # A program that is not a device, such as a detector simulator. Its settings are options.
+                command = [sys.executable, str(HERE / "blocks" / f"{entry['program']}.py")]
                 options = [text for key, v in properties.items() for text in (f"--{key.replace('_', '-')}", str(v))]
-                pid = launch.program(section, [sys.executable, HERE / "blocks" / f"{entry['program']}.py", *options],
-                                     show=entry.get("show", False), once=entry.get("once", False))
-                if entry.get("show", False) or not entry.get("once", False):
-                    launch.box(section, pid)
+                pid = launch.program(section, [*command, *options], show=entry.get("show", False),
+                                     once=entry.get("once", False))
+                if entry.get("show", False) or not entry.get("once", False) or entry.get("button", False):
+                    # With `button`, the live view can run it again, with other numbers.
+                    launch.box(section, pid, command=command if entry.get("button") else None, options=properties)
                 continue
             if "upstream" in properties:
                 # Several devices, such as pullers, are named together, separated by commas.

@@ -8,6 +8,7 @@ import json
 import math
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -25,6 +26,9 @@ PAGE = Path(__file__).with_name("view.html")
 BOXES = json.loads(Path(sys.argv[2]).read_text())
 DEVICES = [box["device"] for box in BOXES if box["device"]]  # with images
 CONTROLLED = [box["controls"] for box in BOXES if box.get("controls")]  # with settings
+
+RUNNABLE = {box["title"]: box for box in BOXES if box.get("command")}
+runs = {}  # title -> the process the view started
 
 lock = threading.Lock()
 browsers = []
@@ -70,6 +74,9 @@ def watch_images(device):
     while True:
         try:
             stream = json.loads(tango.DeviceProxy(device).UcxStream)
+            if not stream["shape"]:
+                time.sleep(1)  # opaque frames, such as compressed images, are not shown
+                continue
             budget = max(1 << 20, 4 * 8 * math.prod(stream["shape"]))  # at least four images
             with tango_ucx.latest(device, budget=budget, max_rate=10) as subscription:
                 for batch in subscription:
@@ -104,7 +111,8 @@ def watch_devices(directory):
                 names = {name.lower(): name for name in proxy.get_attribute_list()}
                 if "settings" in names:
                     status["settings"] = json.loads(proxy.Settings)
-                status["instance"] = str(json.loads(proxy.UcxStream)["instance_id"])
+                stream = json.loads(proxy.UcxStream)
+                status["instance"], status["opaque"] = str(stream["instance_id"]), not stream["shape"]
                 if "ucxpublished" in names:
                     status["published"] = int(proxy.UcxPublished)
                 elif "ucx_health" in names:
@@ -116,6 +124,8 @@ def watch_devices(directory):
                 state["shown"][path.stem] = json.loads(path.read_text())
             except (OSError, ValueError):
                 pass
+        state["runs"] = {title: "running" if p.poll() is None else "finished" if p.returncode == 0
+                         else f"failed, exit code {p.returncode}" for title, p in runs.items()}
         send("state", state, keep="state")
         time.sleep(0.3)
 
@@ -150,11 +160,14 @@ class Handler(BaseHTTPRequestHandler):
                 browsers.remove(browser)
 
     def do_POST(self):
-        """Changes a setting of a device. The JSON type keeps other web sites from doing so."""
+        """Changes a setting of a device, or runs a program. The JSON type keeps other web sites from doing so."""
         try:
             if self.headers.get("Content-Type") != "application/json":
                 raise ValueError("not JSON")
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/run":
+                self.run(body)
+                return
             if body["device"] not in CONTROLLED:
                 raise ValueError("unknown device")
             proxy = tango.DeviceProxy(body["device"])
@@ -164,6 +177,22 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(b"{}", "application/json")
         except (tango.DevFailed, KeyError, TypeError, ValueError) as error:
             self.send_error(400, type(error).__name__)
+
+    def run(self, body):
+        """Runs a program of the recipe again, with its numeric options as the body gives them."""
+        box = RUNNABLE[body["program"]]
+        if body["program"] in runs and runs[body["program"]].poll() is None:
+            self.send_error(409, "still running")
+            return
+        options = dict(box["options"])
+        for name, value in body.get("options", {}).items():
+            if name not in options or isinstance(options[name], (str, bool)):
+                raise ValueError(f"{name} cannot be changed")
+            options[name] = type(options[name])(value)
+        arguments = [text for name, v in options.items() for text in (f"--{name.replace('_', '-')}", str(v))]
+        log = open(Path(sys.argv[2]).parent / f"{body['program']}-again.log", "a")
+        runs[body["program"]] = subprocess.Popen([*box["command"], *arguments], stdout=log, stderr=log)
+        self.reply(b"{}", "application/json")
 
     def reply(self, body, kind):
         self.send_response(200)
