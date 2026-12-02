@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from test_eiger import check_eiger
 from test_pull import check_shares
 
 ROOT = Path(__file__).parent.parent
@@ -44,3 +45,7 @@ def test_stages_in_gpu_memory_lose_nothing():
 @pytest.mark.parametrize("source, check", [("cuda:0", "cuda:0"), ("cuda:0", "host"), ("host", "cuda:0")])
 def test_opaque_frames_in_gpu_memory(source, check):
     check_shares("--set", f"source.memory={source}", "--set", f"check.memory={check}")
+
+
+def test_compressed_images_are_decoded_on_the_gpu():
+    check_eiger("eiger-gpu")

@@ -11,7 +11,12 @@ ROOT = Path(__file__).parent.parent
 
 
 def test_every_image_arrives_decoded_and_in_order():
-    process = subprocess.Popen([sys.executable, ROOT / "run.py", "eiger", "--port", "0", "--set", "scan.frames=200"],
+    check_eiger("eiger")
+
+
+def check_eiger(recipe):
+    """Runs an EIGER recipe for 200 images: the front misses none, and the meter counts all, in order."""
+    process = subprocess.Popen([sys.executable, ROOT / "run.py", recipe, "--port", "0", "--set", "scan.frames=200"],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     limit = threading.Timer(60, process.terminate)
     limit.start()
