@@ -17,6 +17,7 @@ def centroid(image):
 
 def series(pipe):
     delay = float(pipe.property("delay"))  # extra seconds per frame
+    every = int(pipe.property("report"))  # frames between two reports in the terminal
     errors, frames, gaps, last = [], 0, 0, None
     path, truth = deque(maxlen=400), deque(maxlen=400)
     for image, fields in pipe.frames(pipe.property("upstream")):
@@ -34,7 +35,7 @@ def series(pipe):
         if errors:
             report += f", RMS error {np.sqrt(np.mean(np.square(errors))):.2f} camera pixels"
         device.show(report, path, truth)
-        if frames % 100 == 0:
+        if frames % every == 0:
             print(report, flush=True)
         time.sleep(delay)
 

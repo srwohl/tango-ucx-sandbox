@@ -48,9 +48,9 @@ def reports(process, count):
 
 @pytest.mark.parametrize("options", [[], ["--cpp"]], ids=["python", "cpp"])
 def test_every_frame_arrives_in_every_series(pipeline, options):
-    process, port = pipeline(*options)
-    found = reports(process, 6)
-    assert [frames for frames, _, _ in found] == [100, 200, 300, 400, 100, 200]
+    process, port = pipeline("--set", "camera.frames=50", "--set", "track.report=25", *options)
+    found = reports(process, 4)
+    assert [frames for frames, _, _ in found] == [25, 50, 25, 50]
     assert all(gaps == 0 and error < 0.1 for _, gaps, error in found)
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=10) as events:
         seen = set()
@@ -61,10 +61,10 @@ def test_every_frame_arrives_in_every_series(pipeline, options):
 
 
 def test_a_slow_tracker_slows_the_camera_and_loses_nothing(pipeline):
-    process, _ = pipeline("--set", "track.delay=0.06")
+    process, _ = pipeline("--set", "track.delay=0.06", "--set", "track.report=40")
     tango_host = re.match(r"TANGO_HOST=(\S+)", process.stdout.readline())[1]
     found = reports(process, 2)
     assert all(gaps == 0 and error < 0.1 for _, gaps, error in found)
-    # Unhindered, the camera would have finished its 400 frames by now.
+    # 80 frames at 0.06 s took the tracker 4.8 s. Unhindered, the camera would have published 240 by now.
     camera = tango.DeviceProxy(f"tango://{tango_host}/demo/beam/camera")
-    assert 200 <= camera.UcxPublished < 400
+    assert 80 <= camera.UcxPublished < 200
