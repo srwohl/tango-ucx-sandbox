@@ -13,6 +13,7 @@ It is meant to be read, run and copied. The same few lines serve three cases.
 | EIGER, decoded on the GPU | a simulated EIGER2 over Stream V2 | `pixi run -e cuda demo eiger-gpu` |
 | EIGER to HDF5, two writers as pullers | a simulated EIGER2 over Stream V2 | `pixi run demo eiger-hdf5` |
 | [Live ptychography](recipes/ptycho.md) | an EIGER detector over Stream V2 | `pixi run -e cuda demo ptycho` |
+| Live ptychography of Cu2O nanocubes, scan after scan, positions from a PandA | an EIGER2 replaying PETRA III scans | `pixi run -e cuda demo ptycho-cu2o` |
 
 ```mermaid
 flowchart LR
