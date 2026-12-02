@@ -1,0 +1,189 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tango-ucx live</title>
+<style>
+  body { font: 14px Inter, system-ui, sans-serif; margin: 0; background: #eef2f6; color: #182638; }
+  header { display: flex; gap: 1.6rem; align-items: center; padding: .7rem 1.2rem; background: #182638; color: #dfe7f0; }
+  header b { font-size: 17px; } header label { display: flex; gap: .4rem; align-items: center; }
+  #live::before { content: '●'; color: #c0392b; margin-right: .3rem; } #live.on::before { color: #3fbf7f; }
+  canvas { display: block; width: 100%; }
+  #delays { display: flex; } #delays > div { flex: 1; padding: 0 1.4rem; } input[type=range] { width: 60%; vertical-align: middle; }
+  #key { padding: .8rem 1.4rem; color: #526174; } #key i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin: 0 .3rem 0 1rem; vertical-align: -1px; }
+</style>
+<header><b>tango-ucx live</b><span id="live">connecting</span>
+  <label>flight time <input id="flight" type="range" min="100" max="2000" value="450"></label>
+  <label><input id="freeze" type="checkbox"> freeze</label></header>
+<canvas id="canvas"></canvas>
+<div id="delays"></div>
+<div id="key">Source slots <i style="background:#e8edf3"></i>free <i style="background:#d8e8ff"></i>granted
+  <i style="background:#ffd98a"></i>being filled <i style="background:#9be3b5"></i>published
+  <i style="background:hsl(47 70% 62%)"></i>being sent, coloured by frame. Receive ring
+  <i style="background:hsl(141 70% 62%)"></i>holds a frame <i style="background:#bfc7d1"></i>released, not yet credited.
+  Frames fly right and Credit (<span style="color:#a77d10">◆</span>) returns left.</div>
+<script>
+'use strict';
+const BOXES = BOXES_JSON;
+const W = 1400, GAP = 56, H = 560, WIDTH = Math.min(420, (W - 40 - GAP * (BOXES.length - 1)) / BOXES.length);
+const SIDE = Math.min(256, WIDTH - 32);
+const $ = id => document.getElementById(id), ctx = $('canvas').getContext('2d');
+const pubs = {}, sessions = {}, pictures = {}, sent = new Map();
+let state = { devices: {}, shown: {} }, flying = [], pending = [];
+
+BOXES.forEach((box, i) => Object.assign(box, { x: (W - BOXES.length * WIDTH - (BOXES.length - 1) * GAP) / 2 + i * (WIDTH + GAP), slots: [], ring: [], viewer: [] }));
+const boxOf = pid => BOXES.find(b => b.pid === pid);
+const ofDevice = name => BOXES.find(b => b.device === name);
+const session = k => sessions[k] ||= { k, ring: [], batches: {}, sent: 0, credited: 0, skipped: 0 };
+// The box that sends in a session. A device that does not trace is known by its instance or as the upstream.
+const sender = s => boxOf(pubs[s.instance]?.pid) || BOXES.find(b => s.instance && state.devices[b.device]?.instance === s.instance)
+  || ofDevice(boxOf(s.pid)?.upstream);
+
+// What each trace event does to the slots and rings. k is the instance or the session.
+const slot = e => pubs[e.k]?.slots[e.c];
+const set = value => e => { const s = slot(e); if (s) s.state = value; };
+const cells = (e, count, change) => { const s = sessions[e.k]; for (let i = 0; s?.ring.length && i < count; i++) change(s.ring[(e.c + i) % s.ring.length], i); };
+const on = {
+  InstanceBegin(e) {
+    for (const [k, p] of Object.entries(pubs)) if (p.pid === e.p) { delete pubs[k]; }
+    pubs[e.k] = { pid: e.p, waitsFor: '0', slots: Array.from({ length: e.c }, () => ({ state: 'free', frame: 0, pending: 0 })) };
+  },
+  Grant: set('granted'), Ungrant: set('free'), RouteCancelled: set('free'), Acquire: set('held'), Publish: set('posted'), Cancel: set('free'),
+  Route(e) { const s = slot(e); if (s) Object.assign(s, { frame: +e.a, pending: e.b, state: e.b ? 'sending' : 'free' }); },
+  Pressure(e) { if (pubs[e.k]) pubs[e.k].waitsFor = e.a; },
+  Open(e) { Object.assign(session(e.k), { instance: e.a, delivery: e.c }); },
+  Send(e) { const s = session(e.k); s.sent++; sent.set(e.k + ':' + e.b, e.c); if (sent.size > 4000) sent.delete(sent.keys().next().value); },
+  SendDone(e) { const s = pubs[sessions[e.k]?.instance]?.slots[e.c]; if (s && --s.pending <= 0) s.state = 'free'; },
+  Skip(e) { session(e.k).skipped++; },
+  SubOpen(e) { Object.assign(session(e.k), { pid: e.p, delivery: e.c, ring: Array.from({ length: +e.a }, () => ({ state: 'free', frame: 0, seq: -1 })) }); },
+  Arrive(e) { const s = session(e.k); if (!s.ring.length) return; s.ring[e.c] = { state: 'full', frame: e.b, seq: +e.a }; fly('frame', s, e); },
+  Batch(e) { session(e.k).batches[e.c] = e.b; },
+  Read(e) { cells(e, sessions[e.k]?.batches[e.c] || 1, cell => cell.state = 'reading'); },
+  Release(e) { cells(e, e.b, (cell, i) => { if (cell.seq === +e.a + i) cell.state = 'released'; }); },
+  CreditOut(e) { const s = sessions[e.k]; if (!s) return; for (const c of s.ring) if (c.state === 'released' && c.seq < +e.a) c.state = 'free'; fly('credit', s, e); },
+  Retire(e) { delete sessions[e.k]; }, EndOut(e) { session(e.k).ended = true; }, EndIn(e) { session(e.k).ended = true; },
+};
+const fly = (kind, s, e) => { if (flying.length < 300) flying.push({ kind, s, seq: e.a, frame: e.b, cell: e.c, t: performance.now() }); };
+const apply = events => events.forEach(e => on[e.e]?.(e));
+const applyPast = events => { apply(events); flying = []; };
+
+// Drawing
+const hue = f => `hsl(${f * 47 % 360} 70% 62%)`, COLOR = { free: '#e8edf3', granted: '#d8e8ff', held: '#ffd98a', posted: '#9be3b5', released: '#bfc7d1' };
+function rect(x, y, w, h, fill, stroke, r = 3, width = 1) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = width; ctx.stroke(); }
+}
+function text(s, x, y, { size = 12, color = '#182638', weight = 400, align = 'left', max } = {}) {
+  ctx.font = `${weight} ${size}px Inter, system-ui, sans-serif`; ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(s, x, y, max);
+}
+function cellsAt(list, x, y, width, positions, size = 14) {
+  while (size > 4 && Math.ceil(list.length / Math.floor((width + 3) / (size + 3))) * (size + 3) > 70) size--;
+  const perRow = Math.max(1, Math.floor((width + 3) / (size + 3)));
+  positions.length = 0;
+  list.forEach((c, i) => {
+    const px = x + i % perRow * (size + 3), py = y + Math.floor(i / perRow) * (size + 3);
+    positions.push({ x: px + size / 2, y: py + size / 2 });
+    rect(px, py, size, size, COLOR[c.state] || hue(c.frame), c.state === 'granted' ? '#4f86d6' : c.state === 'reading' ? '#182638' : '#d5dde7', 3, c.state === 'reading' ? 2 : 1);
+  });
+  return y + Math.ceil(list.length / perRow) * (size + 3);
+}
+function plot(box, shown, x, y) {
+  rect(x, y, SIDE, SIDE, '#fff', '#d5dde7');
+  const all = [...shown.points, ...shown.truth], xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+  const mid = v => (Math.min(...v) + Math.max(...v)) / 2, range = v => Math.max(...v) - Math.min(...v);
+  const span = 1.25 * Math.max(4, range(xs), range(ys)), cx = mid(xs), cy = mid(ys);
+  const at = p => [x + SIDE / 2 + (p[0] - cx) / span * SIDE, y + SIDE / 2 + (p[1] - cy) / span * SIDE];
+  for (const [path, color] of [[shown.truth, '#f0a35e'], [shown.points, '#234f8c']]) {
+    ctx.beginPath(); path.forEach(p => ctx.lineTo(...at(p))); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  ctx.beginPath(); ctx.arc(...at(shown.points.at(-1)), 4, 0, 7); ctx.fillStyle = '#234f8c'; ctx.fill();
+  text('measured', x + 8, y + 18, { color: '#234f8c', weight: 700 });
+  if (shown.truth.length) text('true', x + SIDE - 8, y + 18, { color: '#9b5716', weight: 700, align: 'right' });
+}
+function drawBox(box) {
+  const pub = Object.values(pubs).find(p => box.pid && p.pid === box.pid), device = state.devices[box.device] || {};
+  const shown = state.shown[box.pid], pressed = pub && pub.waitsFor !== '0', x = box.x + 16, inner = WIDTH - 32;
+  rect(box.x, 12, WIDTH, H - 24, '#fbfcfe', pressed ? '#c0392b' : '#c9d3de', 10, pressed ? 3 : 1);
+  text(box.title, x, 38, { size: 17, weight: 700 });
+  const count = device.published == null ? '' : `${device.published} frames published`;
+  text(pressed ? 'PRESSURE. waits for a subscriber' : count, box.x + WIDTH - 16, 38, { size: 12, align: 'right', weight: pressed ? 700 : 400, color: pressed ? '#c0392b' : '#526174' });
+  text(box.device || '', x, 54, { size: 11, color: '#8a97a6' });
+  const px = box.x + (WIDTH - SIDE) / 2, pic = pictures[box.device];
+  if (shown?.points.length) plot(box, shown, px, 64);
+  else {
+    rect(px, 64, SIDE, SIDE, '#0c1118');
+    if (pic) { const k = Math.min(SIDE / pic.w, SIDE / pic.h); ctx.imageSmoothingEnabled = false; ctx.drawImage(pic.canvas, px + (SIDE - pic.w * k) / 2, 64 + (SIDE - pic.h * k) / 2, pic.w * k, pic.h * k); }
+    else text(device.problem ? 'waiting for frames' : 'no image yet', px + SIDE / 2, 64 + SIDE / 2, { color: '#8a97a6', align: 'center' });
+  }
+  if (pic) text(`frame ${pic.index} · ${pic.shape[1]} × ${pic.shape[0]}`, px + 6, 64 + SIDE - 8, { size: 11, color: '#dfe7f0' });
+  let y = 64 + SIDE + 18;
+  if (shown) shown.text.split(', ').reduce((lines, part) => { const last = lines.at(-1); if (last && (last + part).length < WIDTH / 7.5) lines[lines.length - 1] = `${last}, ${part}`; else lines.push(part); return lines; }, [])
+    .forEach(line => { text(line, x, y, { size: 12, weight: 600, max: inner }); y += 16; });
+  box.ring.length = box.slots.length = box.viewer.length = 0;
+  const mine = Object.values(sessions).filter(s => !s.ended && s.ring.length);
+  const input = mine.filter(s => s.pid === box.pid && s.delivery !== 0).at(-1);
+  if (box.upstream) {
+    text(input ? `Receive ring, ${input.ring.filter(c => c.state !== 'free').length} of ${input.ring.length} in use` : 'Not subscribed', x, y + 4, { size: 11, weight: 600, color: '#526174' });
+    y = input ? cellsAt(input.ring, x, y + 12, inner, box.ring) + 16 : y + 24;
+  }
+  if (pub) { text(`Source ring, ${pub.slots.length} slots`, x, y + 4, { size: 11, weight: 600, color: '#526174' }); y = cellsAt(pub.slots, x, y + 12, inner, box.slots) + 16; }
+  else if (box.device && !box.pid) { text('Runs elsewhere, so its slots are not shown', x, y + 4, { size: 11, color: '#8a97a6' }); y += 24; }
+  const viewer = mine.filter(s => s.delivery === 0 && !boxOf(s.pid) && sender(s) === box).at(-1);
+  if (viewer) { text(`Viewer ring, latest, ${viewer.skipped} skipped`, x, y + 4, { size: 11, color: '#6a3fa0' }); cellsAt(viewer.ring, x, y + 10, inner, box.viewer, 9); }
+}
+function drawFlying(now) {
+  const time = +$('flight').value;
+  flying = flying.filter(p => now - p.t < time);
+  for (const p of flying) {
+    const from = sender(p.s), to = boxOf(p.s.pid) || from;
+    if (!from || !to) continue;
+    const toViewer = to === from;
+    if (p.kind === 'credit' && toViewer) continue;
+    const out = from.slots[sent.get(p.s.k + ':' + p.seq)] || { x: from.x + WIDTH, y: 64 + SIDE / 2 };
+    const edge = { x: to.x, y: to.ring[0]?.y ?? H / 2 };
+    const [a, b] = p.kind === 'frame' ? [out, (toViewer ? to.viewer : to.ring)[p.cell] || edge]
+      : [edge, { x: from.x + WIDTH, y: (from.slots[0]?.y ?? 64 + SIDE / 2) }];
+    const u = (now - p.t) / time, v = u * u * (3 - 2 * u), x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * v;
+    if (p.kind === 'frame') rect(x - 6, y - 6, 12, 12, hue(p.frame), '#182638');
+    else { ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4); rect(-5, -5, 10, 10, '#f2c14e', '#a77d10', 0); ctx.restore(); }
+  }
+}
+function draw(now) {
+  const scale = innerWidth / W, dpr = devicePixelRatio || 1, canvas = $('canvas'), w = Math.round(innerWidth * dpr), h = Math.round(H * scale * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; canvas.style.height = H * scale + 'px'; }
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  for (const box of BOXES) { const from = ofDevice(box.upstream); if (from) { ctx.beginPath(); ctx.moveTo(from.x + WIDTH, 64 + SIDE / 2); ctx.lineTo(box.x, 64 + SIDE / 2); ctx.strokeStyle = '#b4c3d4'; ctx.lineWidth = 2; ctx.stroke(); } }
+  BOXES.forEach(drawBox); drawFlying(now);
+  requestAnimationFrame(draw);
+}
+
+// Connection and controls
+const events = new EventSource('/events');
+const whenLive = f => e => { const d = JSON.parse(e.data); $('freeze').checked ? pending.push(() => f(d)) : f(d); };
+events.onopen = () => { $('live').className = 'on'; $('live').textContent = 'live'; for (const all of [pubs, sessions]) for (const k in all) delete all[k]; };
+events.onerror = () => { $('live').className = ''; $('live').textContent = 'reconnecting'; };
+events.addEventListener('past', whenLive(applyPast));
+events.addEventListener('trace', whenLive(apply));
+events.addEventListener('state', whenLive(d => { state = d; syncDelays(); }));
+events.addEventListener('image', whenLive(d => {
+  const pic = pictures[d.device] ||= { canvas: document.createElement('canvas') }, bytes = atob(d.data), image = new ImageData(d.w, d.h);
+  for (let i = 0; i < bytes.length; i++) { const v = bytes.charCodeAt(i); image.data[4 * i] = image.data[4 * i + 1] = image.data[4 * i + 2] = v; image.data[4 * i + 3] = 255; }
+  Object.assign(pic.canvas, { width: d.w, height: d.h }); pic.canvas.getContext('2d').putImageData(image, 0, 0);
+  Object.assign(pic, { w: d.w, h: d.h, shape: d.shape, index: d.index });
+}));
+$('freeze').onchange = () => { if (!$('freeze').checked) { pending.forEach(f => f()); pending = []; flying = []; } };
+const sliders = {};
+function syncDelays() {
+  for (const box of BOXES) {
+    const delay = state.devices[box.device]?.delay_ms;
+    if (delay != null && !sliders[box.device]) {
+      const div = document.createElement('div'), input = document.createElement('input'), label = document.createElement('span');
+      Object.assign(input, { type: 'range', min: 0, max: 200, step: 5 });
+      input.oninput = () => label.textContent = ` ${box.title} delay ${input.value} ms`;
+      input.onchange = () => fetch('/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: box.device, delay_ms: +input.value }) });
+      div.append(input, label); $('delays').append(div); sliders[box.device] = { input, label };
+    }
+    const s = sliders[box.device];
+    if (s && delay != null && document.activeElement !== s.input) { s.input.value = delay; s.label.textContent = ` ${box.title} delay ${delay} ms`; }
+  }
+}
+requestAnimationFrame(draw);
+</script>
