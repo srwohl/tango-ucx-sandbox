@@ -1,0 +1,35 @@
+# Live ptychography. An EIGER2 replays a NanoMAX scan of a Siemens star. A device decodes the region
+# around the beam and attaches the sample position. The solver reconstructs the sample on the GPU while
+# the scan is still arriving. Run it with `pixi run -e cuda demo ptycho`.
+# Data: Maik Kahnt, MAX IV Laboratory, CC BY 4.0, https://zenodo.org/records/18241822
+
+[detector]
+program = "sources/eiger_simulator"
+data = "{root}/../testdata/nanomax-ptycho-eiger2x4m"
+out = "{logs}"
+http = "127.0.0.1:{port.http}"
+stream = "tcp://127.0.0.1:{port.stream}"
+
+[eiger]
+block = "sources/eiger"
+stream = "tcp://127.0.0.1:{port.stream}"
+roi = "1084,429,512"           # top, left and side, around the direct beam
+positions = "{logs}/positions.csv"
+budget_mib = 32                # a 512 x 512 frame of 32 bits is 1 MiB
+show = true
+
+[solver]
+block = "compute/ptycho_solver"
+upstream = "eiger"
+start_every = 0                # publishes its picture whether or not anyone watches
+budget_mib = 64
+show = true
+
+[scan]
+program = "control/eiger_scan"
+detector = "127.0.0.1:{port.http}"
+frames = 169
+period = 0.1                   # seconds per frame
+scans = 1
+once = true
+show = true

@@ -158,4 +158,5 @@ def serve(series, class_name):
             os._exit(1)
         return ""
 
-    sys.exit(_device.serve([class_name.lower(), *sys.argv[1:]], class_name, call))
+    # The server is named after its program file, as the launcher registers it.
+    sys.exit(_device.serve([Path(sys.argv[0]).stem, *sys.argv[1:]], class_name, call))

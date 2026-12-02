@@ -47,10 +47,6 @@ libcufft = "*"
 cuda-nvrtc = "*"
 cuda-cudart-dev = "*" # CuPy compiles its kernels against these headers
 
-[feature.cuda.tasks]
-ptycho = { cmd = "python ptycho/run.py", depends-on = ["build"] }
-test-ptycho = { cmd = "python -m pytest -q ptycho/test_ptycho.py", depends-on = ["build"] }
-
 [environments]
 cuda = ["cuda"]
 

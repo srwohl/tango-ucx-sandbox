@@ -97,7 +97,7 @@ class Launcher:
         if self.db.get_device_exported(name).value_string:
             sys.exit(f"the device {name} is already running in this Tango database")
         info = tango.DbDevInfo()
-        info.server, info._class, info.name = server, program.stem.capitalize(), name
+        info.server, info._class, info.name = server, "".join(part.capitalize() for part in program.stem.split("_")), name
         self.db.add_device(info)
         self.registered.append((server, name))
         self.db.put_device_property(name, {key: [str(value)] for key, value in properties.items()})

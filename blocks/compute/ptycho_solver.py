@@ -1,10 +1,7 @@
 """Reconstructs the sample while the scan is still arriving, and publishes the picture so far."""
 
-import sys
 import time
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
 import device
 from epie import Solver
 
@@ -70,4 +67,4 @@ def show(pipe, solver, shown):
     return now
 
 
-device.serve(series, "Solver")
+device.serve(series, "PtychoSolver")

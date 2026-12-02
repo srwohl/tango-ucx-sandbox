@@ -1,16 +1,18 @@
 """Runs a pipeline from a recipe in recipes/. Ctrl-C stops everything."""
 
 import argparse
+import re
 import sys
 import tomllib
 from pathlib import Path
 
-from device.launch import Launcher
+from device.launch import Launcher, free_port
 
 BUDGET_MIB = 8  # of each device that does not set budget_mib. Large images need more.
 HERE = Path(__file__).parent
-# Keys of a recipe entry that the launcher reads. All others become Tango properties of the device.
-LAUNCH = {"block", "device", "show", "publishes"}
+# Keys of a recipe entry that the launcher reads. All others become Tango properties of a device, or
+# --key value options of a program.
+LAUNCH = {"block", "program", "device", "show", "publishes", "once"}
 
 
 def value(text):
@@ -35,6 +37,23 @@ def recipe(name, settings):
     return path.stem, entries
 
 
+def fill(entries, logs):
+    """Replaces {port.NAME} with a free port, the same for the same NAME, {logs} and {root} in every text."""
+    ports = {}
+
+    def one(match):
+        if match[1] == "logs":
+            return str(logs)
+        if match[1] == "root":
+            return str(HERE)
+        return str(ports.setdefault(match[2], free_port()))
+
+    for entry in entries.values():
+        for key, v in entry.items():
+            if isinstance(v, str):
+                entry[key] = re.sub(r"\{(logs|root|port\.(\w+))\}", one, v)
+
+
 def program(block, cpp):
     """The server program of a block: its .py file, or with `cpp` its C++ build where there is one."""
     built = HERE / "build" / Path(block).name
@@ -56,8 +75,17 @@ def main():
     # An entry with `device` names a device that runs elsewhere, in the Tango database of TANGO_HOST.
     names = {section: entry.get("device", f"demo/{name}/{section}") for section, entry in entries.items()}
     with Launcher(attach=any("device" in entry for entry in entries.values())) as launch:
+        fill(entries, launch.logs)
         for section, entry in entries.items():
             properties = {key: v for key, v in entry.items() if key not in LAUNCH}
+            if "program" in entry:
+                # A program that is not a device, such as a detector simulator. Its settings are options.
+                options = [text for key, v in properties.items() for text in (f"--{key.replace('_', '-')}", str(v))]
+                pid = launch.program(section, [sys.executable, HERE / "blocks" / f"{entry['program']}.py", *options],
+                                     show=entry.get("show", False), once=entry.get("once", False))
+                if entry.get("show", False) or not entry.get("once", False):
+                    launch.box(section, pid)
+                continue
             if "upstream" in properties:
                 properties["upstream"] = names[properties["upstream"]]
             if "device" in entry:

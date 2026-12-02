@@ -4,7 +4,6 @@ Each frame carries its image number and the position of the sample, in micrometr
 """
 
 import struct
-import sys
 from pathlib import Path
 
 import bitshuffle
@@ -12,7 +11,6 @@ import cbor2
 import numpy as np
 import zmq
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
 import device
 
 MULTI_DIMENSIONAL, COMPRESSED = 40, 56500
@@ -59,7 +57,10 @@ def series(pipe):
     if not socket.getsockopt(zmq.LAST_ENDPOINT):
         socket.connect(pipe.property("stream"))
     y, x, size = (int(n) for n in pipe.property("roi").split(","))
-    positions = np.loadtxt(pipe.property("positions"), delimiter=",")
+    path = Path(pipe.property("positions"))
+    if not path.exists():
+        raise device.Waiting(f"no sample positions in {path} yet")
+    positions = np.loadtxt(path, delimiter=",")
     expected, received = None, 0
     for message in messages(pipe):
         if message["type"] == "start":
