@@ -15,8 +15,8 @@ flowchart LR
     camera & correct & bin -.->|latest| view
 ```
 
-Each box is a separate Python program. `camera`, `correct` and `bin` are Tango devices that
-publish images. `track` and `view` only subscribe.
+Each box is a separate Python program. `camera`, `correct`, `bin` and `track` are Tango devices.
+The first three publish images. `track` and `view` only subscribe.
 
 ## Run
 
@@ -73,7 +73,7 @@ to 1 so that the acquisition waits for the pipeline.
 |---|---|
 | [blocks/transforms/stage.py](blocks/transforms/stage.py) | The two processing stages. Start here. |
 | [blocks/sources/camera.py](blocks/sources/camera.py) | The simulated camera |
-| [blocks/sinks/track.py](blocks/sinks/track.py) | A subscriber that needs every frame |
+| [blocks/sinks/track.py](blocks/sinks/track.py) | A device that subscribes to every frame and publishes nothing |
 | [view/](view) | The live view. Its images come from `latest` subscriptions. |
 | [run.py](run.py) | The launcher and the list of devices |
 | [blocks/transforms/stage.cpp](blocks/transforms/stage.cpp) | The same stages in C++ |

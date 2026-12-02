@@ -85,8 +85,11 @@ class Launcher:
             self.once.add(name)
         return process.pid
 
-    def device(self, program, name, show=False, **properties):
-        """Registers a device of a server program (a .py file or an executable) and starts it."""
+    def device(self, program, name, show=False, publishes=True, **properties):
+        """Registers a device of a server program (a .py file or an executable) and starts it.
+
+        A device that only subscribes (`publishes` false) has no image in the live view.
+        """
         import tango
 
         program = Path(program)
@@ -100,8 +103,8 @@ class Launcher:
         self.db.put_device_property(name, {key: [str(value)] for key, value in properties.items()})
         command = [sys.executable, program] if program.suffix == ".py" else [program]
         pid = self.program(server.replace("/", "-"), [*command, server.split("/")[1]], show)
-        self.box(name.split("/")[-1] if name.split("/")[-1] != "1" else program.stem, pid, name,
-                 properties.get("upstream"))
+        self.box(name.split("/")[-1] if name.split("/")[-1] != "1" else program.stem, pid,
+                 name if publishes else None, properties.get("upstream"))
 
     def box(self, title, pid=None, device=None, upstream=None):
         """Gives a program, or a device that runs elsewhere, a box in the live view."""

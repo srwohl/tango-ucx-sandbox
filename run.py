@@ -1,7 +1,6 @@
 """Runs the pipeline. Ctrl-C stops everything."""
 
 import argparse
-import sys
 from pathlib import Path
 
 from device.launch import Launcher
@@ -31,9 +30,8 @@ def main():
             launch.device(HERE / "blocks/sources/camera.py", camera, budget_mib=args.budget)
         launch.device(stage, correct, transform="correct", upstream=camera, budget_mib=args.budget)
         launch.device(stage, bin, transform="bin", upstream=correct, budget_mib=args.budget)
-        track = launch.program("track", [sys.executable, HERE / "blocks/sinks/track.py", bin, "--delay", str(args.slow),
-                                         "--budget", f"{max(2, args.budget // 4)}MiB"], show=True)
-        launch.box("track", track, upstream=bin)
+        launch.device(HERE / "blocks/sinks/track.py", "demo/stage/track", show=True, publishes=False, upstream=bin,
+                      delay=args.slow, budget_mib=max(2, args.budget // 4))
         launch.view(args.port)
         launch.wait()
 
