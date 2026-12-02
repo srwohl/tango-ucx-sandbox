@@ -12,6 +12,12 @@ out = "{logs}"
 http = "127.0.0.1:{port.http}"
 stream = "tcp://127.0.0.1:{port.stream}"
 
+[panda]
+block = "sources/panda_replay"       # the sample positions, as a PandA serves them
+scan_file = "{root}/../testdata/nanomax-ptycho-eiger2x4m/000063.h5"
+layout = "nanomax"
+publishes = false
+
 [front]
 block = "sources/eiger_stream"
 stream = "tcp://127.0.0.1:{port.stream}"
@@ -30,7 +36,7 @@ budget_mib = 64                # receives whole frames, publishes 1 MiB ones
 [positions]
 block = "transforms/positions"
 upstream = "decode"
-positions = "{logs}/positions.csv"
+panda = "{device.panda}"
 budget_mib = 16
 
 [solver]

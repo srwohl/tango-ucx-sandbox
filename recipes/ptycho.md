@@ -5,11 +5,13 @@ An EIGER detector scans a sample. The picture of the sample appears while the sc
 ```mermaid
 flowchart LR
     simulator["EIGER simulator"] -->|Stream V2| front -->|every| decode -->|every| positions -->|every| solver
+    panda["PandA replay"] -.->|PositionTable| positions
     front & decode & positions & solver -.->|latest| view
 ```
 
 `front` receives DECTRIS Stream V2 and publishes the images still compressed. `decode` keeps the
-region around the beam, and `positions` attaches the position of the sample to each frame. `solver`
+region around the beam, and `positions` attaches the position of the sample to each frame, which it reads
+from the PandA as a control system would. `solver`
 reconstructs the sample on the GPU and publishes the picture. All but the solver are the same blocks as
 in the [eiger](eiger.toml) recipe.
 
@@ -35,6 +37,7 @@ A CUDA GPU is required for a live picture. The data are expected in
 | [../blocks/sources/eiger_simulator.py](../blocks/sources/eiger_simulator.py) | Sets up the EIGER simulator, which is not a device |
 | [../blocks/sources/eiger_stream.py](../blocks/sources/eiger_stream.py) | The detector's front device |
 | [../blocks/transforms/bslz4_decode.py](../blocks/transforms/bslz4_decode.py) | Decodes a region of each image |
+| [../blocks/sources/panda_replay.py](../blocks/sources/panda_replay.py) | The PandA position system, replayed |
 | [../blocks/transforms/positions.py](../blocks/transforms/positions.py) | Attaches the sample positions |
 | [../blocks/compute/ptycho_solver.py](../blocks/compute/ptycho_solver.py) | The device that runs the reconstruction |
 | [../blocks/compute/epie.py](../blocks/compute/epie.py) | The reconstruction, without Tango |
