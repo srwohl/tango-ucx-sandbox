@@ -49,6 +49,8 @@ class Frames:
         memory, record = frame
         record = np.frombuffer(record, self._record)[0]
         fields = {name: record[name] for name in self._record.names if name != "timestamp"}
+        if self._dtype == "bytes":
+            return memory, fields  # an opaque frame: its bytes, as long as the frame
         return memory.view(self._dtype).reshape(self._shape), fields
 
     @property
@@ -68,15 +70,27 @@ class Pipe:
         """The Tango property `name` of this device."""
         return self._native.property(name)
 
+    def option(self, name, default):
+        """The Tango property `name` of this device, or `default` when it is not set."""
+        try:
+            return self._native.property(name)
+        except RuntimeError:
+            return default
+
     def stopping(self):
         return self._native.stopping()
 
     def subscribe(self, upstream):
-        """The next series of `upstream`, to read at one's own pace."""
+        """The next series of `upstream`, to read at one's own pace.
+
+        The device properties `delivery` (every, latest or pull; every by default) and `range` (frames
+        at each turn of a puller, 1 by default) choose how. A recipe sets them, not the block.
+        """
+        delivery, range = self.option("delivery", "every"), int(self.option("range", 1))
         try:
             # Not tango_ucx.every(). It has its own copy of the library, and two copies in one process
             # overwrite each other's trace file.
-            subscription = _device.Subscription(upstream, self._native.budget)
+            subscription = _device.Subscription(upstream, self._native.budget, delivery, range)
         except RuntimeError as error:
             raise Waiting(f"cannot subscribe to {upstream}: {error}") from error
         return Frames(subscription)
@@ -110,12 +124,32 @@ class Pipe:
         if not self._native.publish(image, values):
             raise Stopping
 
-    def _start(self, layout, fields):
+    def publish_bytes(self, data, fields={}, limit=None):
+        """Publishes an opaque frame: bytes of any length up to `limit`, such as a compressed image.
+
+        The first call starts the series and must give `limit`. All its frames have the same fields.
+        """
+        data = np.frombuffer(data, np.uint8) if isinstance(data, (bytes, bytearray, memoryview)) else data
+        fields = {name: value for name, value in fields.items() if name != "index"}
+        if self._layout is None:
+            if not limit:
+                raise ValueError("the first opaque frame of a series must give the limit of its frames")
+            self._start(((), "bytes", tuple(fields)), fields, limit)
+        elif self._layout[1] != "bytes" or self._layout[2] != tuple(fields):
+            raise ValueError(f"this series has frames of {self._layout}, not opaque frames with {tuple(fields)}")
+        if data.nbytes > self._limit:
+            raise ValueError(f"a frame of {data.nbytes} bytes is longer than this series' {self._limit}")
+        values = np.array(tuple(fields.values()), self._field_dtype).tobytes() if fields else b""
+        if not self._native.publish_bytes(np.ascontiguousarray(data), values):
+            raise Stopping
+
+    def _start(self, layout, fields, limit=0):
         shape, dtype, _ = layout
+        self._limit = limit
         self._field_dtype = np.dtype([(name, np.asarray(value).dtype) for name, value in fields.items()])
         text = str(self._field_dtype.descr) if fields else ""
         try:
-            self._native.begin(dtype.str, shape, self._field_dtype.itemsize, text)
+            self._native.begin(dtype if dtype == "bytes" else dtype.str, shape, self._field_dtype.itemsize, text, limit)
         except IndexError:
             raise TypeError(f"images of {dtype} cannot be published") from None
         except ValueError as error:

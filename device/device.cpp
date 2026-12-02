@@ -170,15 +170,33 @@ void Pipe::begin(const TangoUcx::Description &description)
     throw std::runtime_error("nobody subscribed");
 }
 
-std::optional<TangoUcx::Slot> Pipe::slot()
+namespace
 {
-    const std::chrono::duration<double, std::milli> delay(delay_ms.load());
-    for(auto until = std::chrono::steady_clock::now() + delay;
-        !stop.stop_requested() && std::chrono::steady_clock::now() < until;)
+// The extra time per frame of the delay_ms attribute.
+void delay(const Pipe &pipe)
+{
+    const std::chrono::duration<double, std::milli> extra(pipe.delay_ms.load());
+    for(auto until = std::chrono::steady_clock::now() + extra;
+        !pipe.stop.stop_requested() && std::chrono::steady_clock::now() < until;)
         std::this_thread::sleep_for(std::min<std::chrono::duration<double, std::milli>>(
             until - std::chrono::steady_clock::now(), std::chrono::milliseconds(50)));
+}
+} // namespace
+
+std::optional<TangoUcx::Slot> Pipe::slot()
+{
+    delay(*this);
     while(!stop.stop_requested())
         if(auto slot = publisher.acquire(in(100ms)))
+            return slot;
+    return {};
+}
+
+std::optional<TangoUcx::Slot> Pipe::slot(std::size_t bytes)
+{
+    delay(*this);
+    while(!stop.stop_requested())
+        if(auto slot = publisher.acquire(in(100ms), bytes))
             return slot;
     return {};
 }

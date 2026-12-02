@@ -1,0 +1,17 @@
+# Work shared by three pullers. Each frame of the source goes to one of them, `range` frames at a
+# turn. The frames are opaque: bytes of a different length each, as compressed images are.
+
+[source]
+block = "sources/pattern"
+frames = 120
+period = 0.01                  # seconds per frame
+lengths = "1,129,513,65539,262144"
+
+[check]
+block = "sinks/check"
+upstream = "source"
+delivery = "pull"
+range = 4                      # frames at each turn
+instances = 3
+show = true
+publishes = false

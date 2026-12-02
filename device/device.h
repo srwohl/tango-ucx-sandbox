@@ -26,6 +26,8 @@ struct Pipe
     void begin(const TangoUcx::Description &description);
     // Waits for a free slot. Empty only when the device is stopping.
     std::optional<TangoUcx::Slot> slot();
+    // The same for an opaque series: a slot of `bytes`, at most the series' max_payload_bytes.
+    std::optional<TangoUcx::Slot> slot(std::size_t bytes);
     // Waits for the next batch. Empty at the end of the series or when the device is stopping.
     std::optional<TangoUcx::Batch> read(TangoUcx::Subscription &subscription);
 };

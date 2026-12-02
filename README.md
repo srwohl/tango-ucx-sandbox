@@ -7,6 +7,7 @@ It is meant to be read, run and copied. The same few lines serve three cases.
 |---|---|---|
 | Beam tracking | a simulated camera | `pixi run demo` |
 | Beam tracking | a Basler camera under LimaCCDs | `pixi run demo --set camera.device=DEVICE` |
+| Work sharing | opaque test frames, three pullers | `pixi run demo pull` |
 | [Live ptychography](recipes/ptycho.md) | an EIGER detector over Stream V2 | `pixi run -e cuda demo ptycho` |
 
 ```mermaid
@@ -97,7 +98,12 @@ the frame number. A stage may add its own fields.
 ## Ideas in the code
 
 **Delivery.** `every` gives a subscriber all frames in order. `latest` gives it the newest frame
-and skips the rest.
+and skips the rest. `pull` shares the frames among a set of pullers, `range` frames at a turn. A
+recipe chooses the delivery of a device with `delivery` and `range`; the block itself only calls
+`pipe.frames(upstream)`.
+
+**Opaque frames.** `pipe.publish_bytes(data, fields, limit)` publishes bytes of any length up to
+`limit`, such as a compressed image. A subscriber receives each as a byte array of its length.
 
 **Pressure.** An `every` subscriber that falls behind fills its receive ring. `publish` in the
 device before it then waits, and so on up to the camera. No frame is lost. The live view shows
@@ -114,6 +120,8 @@ mistake stops the pipeline and prints the Python error.
 To add a stage, write its function in `blocks/transforms/stage.py`, add it to `TRANSFORMS`, and add a
 section to [recipes/beam.toml](recipes/beam.toml). Every key of a section other than `block`, `device`, `show`
 and `publishes` becomes a Tango property of the device. `--set SECTION.KEY=VALUE` changes one for a run.
+`instances = N` starts N devices of a section, such as pullers. A device waits for all its `every` and
+`pull` subscribers before a series starts; the launcher counts them into `start_every`.
 
 To use larger images, pass a larger `--budget`. NumPy limits the
 frame rate. `blocks/transforms/stage.cpp` is the next step when it is too slow.

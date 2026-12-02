@@ -13,7 +13,7 @@ BUDGET_MIB = 8  # of each device that does not set budget_mib. Large images need
 HERE = Path(__file__).parent
 # Keys of a recipe entry that the launcher reads. All others become Tango properties of a device, or
 # --key value options of a program.
-LAUNCH = {"block", "program", "device", "show", "publishes", "once"}
+LAUNCH = {"block", "program", "device", "show", "publishes", "once", "instances"}
 
 
 def value(text):
@@ -55,6 +55,20 @@ def fill(entries, logs):
                 entry[key] = re.sub(r"\{(logs|root|port\.(\w+))\}", one, v)
 
 
+def devices(recipe, section, entry):
+    """The Tango names of a section's devices: one, `instances` of them, or the `device` that runs elsewhere."""
+    if "device" in entry:
+        return [entry["device"]]
+    count, base = entry.get("instances", 1), f"demo/{recipe}/{section}"
+    return [base] if count == 1 else [f"{base}-{i}" for i in range(count)]
+
+
+def subscribers(entries, names, section):
+    """How many every and pull subscriptions the devices of `section` wait for before a series starts."""
+    return sum(len(names[other]) for other, entry in entries.items()
+               if entry.get("upstream") == section and entry.get("delivery", "every") != "latest")
+
+
 def program(block, cpp):
     """The server program of a block: its .py file, or with `cpp` its C++ build where there is one."""
     built = HERE / "build" / os.environ.get("PIXI_ENVIRONMENT_NAME", "default") / Path(block).name
@@ -74,7 +88,7 @@ def main():
     name, entries = recipe(args.recipe, args.set)
 
     # An entry with `device` names a device that runs elsewhere, in the Tango database of TANGO_HOST.
-    names = {section: entry.get("device", f"demo/{name}/{section}") for section, entry in entries.items()}
+    names = {section: devices(name, section, entry) for section, entry in entries.items()}
     with Launcher(attach=any("device" in entry for entry in entries.values())) as launch:
         fill(entries, launch.logs)
         for section, entry in entries.items():
@@ -88,13 +102,16 @@ def main():
                     launch.box(section, pid)
                 continue
             if "upstream" in properties:
-                properties["upstream"] = names[properties["upstream"]]
+                # Several devices, such as pullers, are named together, separated by commas.
+                properties["upstream"] = ",".join(names[properties["upstream"]])
             if "device" in entry:
                 launch.box(section, device=entry["device"], upstream=properties.get("upstream"))
                 continue
             properties.setdefault("budget_mib", args.budget)
-            launch.device(program(entry["block"], args.cpp), names[section], show=entry.get("show", False),
-                          publishes=entry.get("publishes", True), **properties)
+            properties.setdefault("start_every", subscribers(entries, names, section))
+            for device in names[section]:
+                launch.device(program(entry["block"], args.cpp), device, show=entry.get("show", False),
+                              publishes=entry.get("publishes", True), **properties)
         launch.view(args.port)
         launch.wait()
 
