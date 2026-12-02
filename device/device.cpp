@@ -34,10 +34,31 @@ class TangoDevice : public TANGO_BASE_CLASS
         TangoUcx::PublisherLimits limits;
         limits.budget = std::uint64_t(number("budget_mib", 64)) << 20;
         limits.allow_every = true;
+        gpu = memory(text("memory", "host"));
+        limits.gpu = gpu;
         publisher.emplace(limits);
         TangoUcx::attach_publisher(*this, *publisher);
         set_state(Tango::ON);
         worker = std::jthread([this](std::stop_token stop) { work(stop); });
+    }
+    std::string text(const char *name, const std::string &otherwise)
+    {
+        Tango::DbData data{Tango::DbDatum(name)};
+        get_db_device()->get_property(data);
+        std::string value = otherwise;
+        if(!data[0].is_empty())
+            data[0] >> value;
+        return value;
+    }
+    // "host" is -1, "cuda:N" is N.
+    static int memory(const std::string &value)
+    {
+        if(value == "host")
+            return -1;
+        if(value.starts_with("cuda:") && value.size() > 5 &&
+           value.find_first_not_of("0123456789", 5) == std::string::npos)
+            return std::stoi(value.substr(5));
+        throw std::invalid_argument("the property memory is host or cuda:N, not " + value);
     }
     long number(const char *name, long otherwise)
     {
@@ -58,11 +79,12 @@ class TangoDevice : public TANGO_BASE_CLASS
 
     std::atomic<double> delay_ms{0};
     double delay_read = 0;
+    int gpu = -1;
 
   private:
     void work(std::stop_token stop)
     {
-        Pipe pipe{*this, *publisher, stop, std::uint64_t(number("budget_mib", 64)) << 20, delay_ms};
+        Pipe pipe{*this, *publisher, stop, std::uint64_t(number("budget_mib", 64)) << 20, delay_ms, gpu};
         std::string last;
         auto waiting = [&](const std::string &why)
         {

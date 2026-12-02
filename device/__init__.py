@@ -15,6 +15,19 @@ __path__.append(str(Path(__file__).parent.parent / "build" / os.environ.get("PIX
 from . import _device  # noqa: E402
 
 
+def array_module(array):
+    """numpy for an array in host memory, cupy for one in GPU memory. Code that uses it runs on either."""
+    if type(array).__module__.startswith("cupy"):
+        import cupy
+
+        return cupy
+    return np
+
+
+def _on_gpu(array):
+    return type(array).__module__.startswith("cupy")
+
+
 class Waiting(Exception):
     """The upstream device or a subscriber is not there yet. The series is tried again."""
 
@@ -46,7 +59,10 @@ class Frames:
         frame = self._subscription.read(timeout)
         if frame is None:
             return None
-        memory, record = frame
+        if len(frame) == 4:
+            memory, record = _gpu_bytes(*frame), frame[2]
+        else:
+            memory, record = frame
         record = np.frombuffer(record, self._record)[0]
         fields = {name: record[name] for name in self._record.names if name != "timestamp"}
         if self._dtype == "bytes":
@@ -59,12 +75,29 @@ class Frames:
         return self._subscription.ended()
 
 
+def _gpu_bytes(pointer, size, _, owner):
+    """Receive memory on the GPU as a CuPy byte array that keeps `owner`, and so the memory, alive."""
+    import cupy
+
+    memory = cupy.cuda.UnownedMemory(pointer, size, owner)
+    return cupy.ndarray((size,), cupy.uint8, cupy.cuda.MemoryPointer(memory, 0))
+
+
 class Pipe:
     """One series of frames going through a device."""
 
     def __init__(self, native):
         self._native = native
         self._layout = None
+        if native.gpu >= 0:
+            import cupy
+
+            cupy.cuda.Device(native.gpu).use()
+
+    @property
+    def memory(self):
+        """Where this device receives and publishes: "host" or "cuda:N", its property `memory`."""
+        return f"cuda:{self._native.gpu}" if self._native.gpu >= 0 else "host"
 
     @property
     def name(self):
@@ -95,7 +128,7 @@ class Pipe:
         try:
             # Not tango_ucx.every(). It has its own copy of the library, and two copies in one process
             # overwrite each other's trace file.
-            subscription = _device.Subscription(upstream, self._native.budget, delivery, range)
+            subscription = _device.Subscription(upstream, self._native.budget, delivery, range, self._native.gpu)
         except RuntimeError as error:
             raise Waiting(f"cannot subscribe to {upstream}: {error}") from error
         return Frames(subscription)
@@ -117,8 +150,15 @@ class Pipe:
         """Publishes an image, with named numbers attached. Waits while a subscriber is behind.
 
         The first call starts the series. All its frames have the same shape, dtype and fields.
+        The image may be a NumPy or a CuPy array, whatever the memory of the device.
         """
-        image = np.ascontiguousarray(image)
+        gpu = self._native.gpu >= 0
+        if gpu:
+            import cupy
+
+            image = cupy.ascontiguousarray(image)  # uploads a NumPy array
+        else:
+            image = np.ascontiguousarray(image.get() if _on_gpu(image) else image)
         fields = {name: value for name, value in fields.items() if name != "index"}
         layout = image.shape, image.dtype, tuple(fields)
         if self._layout is None:
@@ -126,7 +166,15 @@ class Pipe:
         elif layout != self._layout:
             raise ValueError(f"this series has frames of {self._layout}, not {layout}")
         values = np.array(tuple(fields.values()), self._field_dtype).tobytes() if fields else b""
-        if not self._native.publish(image, values):
+        if gpu:
+            slot = self._native.gpu_slot()
+            if slot is None:
+                raise Stopping
+            # On the default stream, which the slot's publication waits for.
+            cupy.cuda.runtime.memcpyAsync(slot.pointer, image.data.ptr, slot.bytes,
+                                          cupy.cuda.runtime.memcpyDeviceToDevice, 0)
+            slot.publish(values)
+        elif not self._native.publish(image, values):
             raise Stopping
 
     def publish_bytes(self, data, fields={}, limit=None):
@@ -134,7 +182,10 @@ class Pipe:
 
         The first call starts the series and must give `limit`. All its frames have the same fields.
         """
+        if self._native.gpu >= 0:
+            raise NotImplementedError("opaque frames are published from host memory only: set memory to host")
         data = np.frombuffer(data, np.uint8) if isinstance(data, (bytes, bytearray, memoryview)) else data
+        data = data.get() if _on_gpu(data) else data
         fields = {name: value for name, value in fields.items() if name != "index"}
         if self._layout is None:
             if not limit:

@@ -18,3 +18,10 @@ set_target_properties(_device PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY
 
 add_executable(stage blocks/transforms/stage.cpp)
 target_link_libraries(stage PRIVATE device)
+
+# With the CUDA build of tango-ucx, its GPU runtime: an object file that registers itself, so it goes
+# into each program directly. A static library would let the linker drop it.
+if(TARGET tango-ucx::cuda)
+    target_link_libraries(_device PRIVATE tango-ucx::cuda)
+    target_link_libraries(stage PRIVATE tango-ucx::cuda)
+endif()

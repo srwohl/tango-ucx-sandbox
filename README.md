@@ -7,6 +7,7 @@ It is meant to be read, run and copied. The same few lines serve three cases.
 |---|---|---|
 | Beam tracking | a simulated camera | `pixi run demo` |
 | Beam tracking | a Basler camera under LimaCCDs | `pixi run demo --set camera.device=DEVICE` |
+| Beam tracking, stages on the GPU | a simulated camera | `pixi run -e cuda demo beam-gpu` |
 | Work sharing | opaque test frames, three pullers | `pixi run demo pull` |
 | EIGER front, decoders as pullers | a simulated EIGER2 over Stream V2 | `pixi run demo eiger` |
 | EIGER to HDF5, two writers as pullers | a simulated EIGER2 over Stream V2 | `pixi run demo eiger-hdf5` |
@@ -103,6 +104,13 @@ the frame number. A stage may add its own fields.
 and skips the rest. `pull` shares the frames among a set of pullers, `range` frames at a turn. A
 recipe chooses the delivery of a device with `delivery` and `range`; the block itself only calls
 `pipe.frames(upstream)`.
+
+**Memory.** A device works in host memory unless a recipe sets `memory = "cuda:0"`. Then its frames
+arrive in GPU memory as CuPy arrays and it publishes from GPU memory; UCX moves frames between GPUs
+with CUDA IPC. `device.array_module(image)` gives NumPy or CuPy, so one block runs on either, as
+`blocks/transforms/stage.py` does in [recipes/beam-gpu.toml](recipes/beam-gpu.toml). A block may
+publish a NumPy or a CuPy array whatever its memory; the library copies where needed. Opaque frames
+are published from host memory only, for now.
 
 **Opaque frames.** `pipe.publish_bytes(data, fields, limit)` publishes bytes of any length up to
 `limit`, such as a compressed image. A subscriber receives each as a byte array of its length.

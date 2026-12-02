@@ -41,6 +41,36 @@ bool publish(Pipe &pipe, py::buffer image, const std::string &fields)
     return true;
 }
 
+// A source slot in GPU memory. Python copies the frame to `pointer` on the default CUDA stream, then
+// publishes it.
+struct GpuSlot
+{
+    TangoUcx::Slot slot;
+    std::uintptr_t pointer = 0;
+    std::size_t bytes = 0;
+
+    void publish(const std::string &fields)
+    {
+        std::memcpy(slot.fields().data(), fields.data(), slot.fields().size());
+        py::gil_scoped_release release;
+        std::move(slot).publish();
+    }
+};
+
+py::object gpu_slot(Pipe &pipe)
+{
+    std::optional<TangoUcx::Slot> slot;
+    {
+        py::gil_scoped_release release;
+        slot = pipe.slot();
+    }
+    if(!slot)
+        return py::none();
+    auto pointer = reinterpret_cast<std::uintptr_t>(slot->gpu_payload(TangoUcx::GpuStream{}));
+    const auto bytes = slot->payload_bytes();
+    return py::cast(GpuSlot{std::move(*slot), pointer, bytes});
+}
+
 bool publish_bytes(Pipe &pipe, py::buffer data, const std::string &fields)
 {
     const auto info = data.request();
@@ -59,12 +89,15 @@ class Subscription
 {
   public:
     // delivery: every, latest, or pull with `range` frames at each turn.
-    Subscription(const std::string &upstream, std::uint64_t budget, const std::string &delivery, std::uint32_t range)
+    // gpu: -1 receives into host memory, N into the memory of GPU N.
+    Subscription(const std::string &upstream, std::uint64_t budget, const std::string &delivery, std::uint32_t range,
+                 int gpu)
     try
     {
         Tango::DeviceProxy proxy(upstream);
         TangoUcx::SubscriptionOptions options;
         options.budget = budget;
+        options.gpu = gpu;
         if(delivery == "every")
             subscription_.emplace(TangoUcx::every(proxy, options));
         else if(delivery == "latest")
@@ -90,6 +123,7 @@ class Subscription
         throw py::type_error("the upstream device does not publish images");
     }
     // The next frame's memory and record. The memory stays valid as long as Python refers to it.
+    // In GPU memory: (pointer, bytes, record, owner), the memory staying valid as long as the owner.
     py::object read(double timeout)
     {
         std::optional<TangoUcx::Batch> next;
@@ -100,6 +134,16 @@ class Subscription
         }
         if(!next)
             return py::none();
+        if(next->gpu())
+        {
+            const auto record_bytes = 16 + subscription_->description().field_bytes;
+            py::bytes record(static_cast<const char *>(next->records()), record_bytes);
+            // Work on the frame is queued on the default CUDA stream; the view ends after it.
+            auto *view = new TangoUcx::GpuView(std::move(*next).gpu_view(TangoUcx::GpuStream{}));
+            py::capsule owner(view, [](void *p) { delete static_cast<TangoUcx::GpuView *>(p); });
+            return py::make_tuple(reinterpret_cast<std::uintptr_t>(view->payload(0)), view->payload_bytes(0),
+                                  record, owner);
+        }
         auto *batch = new TangoUcx::Batch(std::move(*next));
         py::capsule owner(batch, [](void *p) { delete static_cast<TangoUcx::Batch *>(p); });
         // An opaque frame's payload is as long as the frame.
@@ -151,17 +195,23 @@ PYBIND11_MODULE(_device, module)
     py::class_<Pipe>(module, "Pipe")
         .def_readonly("budget", &Pipe::budget)
         .def_property_readonly("name", [](const Pipe &pipe) { return pipe.tango.get_name(); })
+        .def_readonly("gpu", &Pipe::gpu)
+        .def("gpu_slot", &gpu_slot)
         .def("property", &Pipe::property, py::call_guard<py::gil_scoped_release>())
         .def("begin", &begin, py::call_guard<py::gil_scoped_release>())
         .def("publish", &publish)
         .def("publish_bytes", &publish_bytes)
         .def("stopping", [](const Pipe &pipe) { return pipe.stop.stop_requested(); });
     py::class_<Subscription>(module, "Subscription")
-        .def(py::init<const std::string &, std::uint64_t, const std::string &, std::uint32_t>(),
+        .def(py::init<const std::string &, std::uint64_t, const std::string &, std::uint32_t, int>(),
              py::call_guard<py::gil_scoped_release>())
         .def("description", &Subscription::description)
         .def("read", &Subscription::read)
         .def("ended", &Subscription::ended)
         .def("close", &Subscription::close);
+    py::class_<GpuSlot>(module, "GpuSlot")
+        .def_readonly("pointer", &GpuSlot::pointer)
+        .def_readonly("bytes", &GpuSlot::bytes)
+        .def("publish", &GpuSlot::publish);
     module.def("serve", &serve_python);
 }

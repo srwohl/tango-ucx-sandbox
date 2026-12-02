@@ -19,6 +19,7 @@ struct Pipe
     std::stop_token stop;
     std::uint64_t budget; // bytes of source slots, and of each receive ring
     std::atomic<double> &delay_ms; // extra time per frame, the Tango attribute of that name
+    int gpu; // the device property memory: -1 for host, N for cuda:N. Source slots and receive rings are there.
 
     std::string property(const std::string &name);
     // Starts a new series once `start_every` (a device property, 1 by default) every subscribers

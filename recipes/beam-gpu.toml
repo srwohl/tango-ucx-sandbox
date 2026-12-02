@@ -1,0 +1,28 @@
+# The beam recipe with its two stages on the GPU. The blocks are the same; only `memory` differs.
+# Frames go from host memory into the GPU (camera to correct), from GPU to GPU (correct to bin) and
+# back to host memory (bin to track). Run it with `pixi run -e cuda demo beam-gpu`.
+
+[camera]
+block = "sources/camera"
+frames = 400
+
+[correct]
+block = "transforms/stage"
+upstream = "camera"
+transform = "correct"
+memory = "cuda:0"
+
+[bin]
+block = "transforms/stage"
+upstream = "correct"
+transform = "bin"
+memory = "cuda:0"
+
+[track]
+block = "sinks/track"
+upstream = "bin"
+delay = 0
+report = 100
+budget_mib = 2
+show = true
+publishes = false
