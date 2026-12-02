@@ -38,8 +38,9 @@ def recipe(name, settings):
     return path.stem, entries
 
 
-def fill(entries, logs):
-    """Replaces {port.NAME} with a free port, the same for the same NAME, {logs} and {root} in every text."""
+def fill(entries, logs, names):
+    """Replaces in every text {port.NAME} with a free port, the same for the same NAME, {device.SECTION} with
+    the Tango name of that section's device, {logs} and {root}."""
     ports = {}
 
     def one(match):
@@ -47,12 +48,14 @@ def fill(entries, logs):
             return str(logs)
         if match[1] == "root":
             return str(HERE)
+        if match[1].startswith("device."):
+            return ",".join(names[match[3]])
         return str(ports.setdefault(match[2], free_port()))
 
     for entry in entries.values():
         for key, v in entry.items():
             if isinstance(v, str):
-                entry[key] = re.sub(r"\{(logs|root|port\.(\w+))\}", one, v)
+                entry[key] = re.sub(r"\{(logs|root|port\.(\w+)|device\.(\w+))\}", one, v)
 
 
 def devices(recipe, section, entry):
@@ -90,7 +93,7 @@ def main():
     # An entry with `device` names a device that runs elsewhere, in the Tango database of TANGO_HOST.
     names = {section: devices(name, section, entry) for section, entry in entries.items()}
     with Launcher(attach=any("device" in entry for entry in entries.values())) as launch:
-        fill(entries, launch.logs)
+        fill(entries, launch.logs, names)
         for section, entry in entries.items():
             properties = {key: v for key, v in entry.items() if key not in LAUNCH}
             if "program" in entry:

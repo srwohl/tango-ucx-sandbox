@@ -1,0 +1,27 @@
+"""Decodes the opaque frames of sources/eiger_stream into images. Several can share the work as pullers."""
+
+import struct
+
+import bitshuffle
+import numpy as np
+
+import device
+
+DTYPES = {8: np.dtype("u1"), 16: np.dtype("<u2"), 32: np.dtype("<u4")}
+
+
+def decode(data, fields):
+    shape, dtype = (int(fields["height"]), int(fields["width"])), DTYPES[int(fields["bits"])]
+    if not fields["codec"]:
+        return data.view(dtype).reshape(shape)
+    # The HDF5 bitshuffle chunk: total bytes and block bytes, big-endian, then the LZ4 blocks.
+    _, block_bytes = struct.unpack(">QI", data[:12].tobytes())
+    return bitshuffle.decompress_lz4(data[12:], shape, dtype, block_bytes // dtype.itemsize)
+
+
+def series(pipe):
+    for data, fields in pipe.frames(pipe.property("upstream")):
+        pipe.publish(decode(data, fields), fields)
+
+
+device.serve(series, "Bslz4Decode")

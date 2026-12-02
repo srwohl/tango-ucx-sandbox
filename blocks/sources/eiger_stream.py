@@ -1,0 +1,121 @@
+"""The front of an EIGER: several ZMQ pullers of its Stream V2 feed one tango-ucx stream.
+
+A detector does not wait. Each puller is a thread that drains its socket at all times into memory, and
+the device publishes from there. Images stay compressed and travel as opaque frames. bslz4 is the chunk
+format of HDF5's bitshuffle filter, so a writer can store them as they are. Decoding is left to the
+devices behind, such as pullers of transforms/bslz4_decode.
+
+DECTRIS hands each message to one of the connected pullers: the images in turn, and the start and the end
+of a series to one only. This device puts the series back together. Each frame carries:
+
+    series    the detector's series_id
+    frame     the detector's image number
+    seq       0, 1, 2 ... in the order published, without gaps. transforms/merge restores this order.
+    expected  images in the series
+    height, width, bits, codec (0 raw, 1 bslz4)
+"""
+
+import queue
+import threading
+import time
+
+import cbor2
+import zmq
+
+import device
+
+MULTI_DIMENSIONAL, COMPRESSED = 40, 56500
+BITS = {64: 8, 69: 16, 70: 32}
+LATE = 0.5  # seconds without an image, after the end, before the rest of the series counts as lost
+
+messages = None  # every puller's decoded messages, in the order they arrived
+held = []  # the start of a series that came before the last one was over
+threads = []
+
+
+def pull(address, received):
+    socket = zmq.Context.instance().socket(zmq.PULL)
+    socket.setsockopt(zmq.RCVHWM, 16)
+    socket.connect(address)
+    while True:
+        received.put(cbor2.loads(socket.recv()))  # waits while the queue is full: then the detector drops
+
+
+def start_pullers(pipe):
+    global messages
+    if threads:
+        return
+    messages = queue.Queue(int(pipe.property("queue")))
+    for _ in range(int(pipe.property("pullers"))):
+        threads.append(threading.Thread(target=pull, args=(pipe.property("stream"), messages), daemon=True))
+        threads[-1].start()
+
+
+def receive(timeout):
+    if held:
+        return held.pop(0)
+    try:
+        return messages.get(timeout=timeout)
+    except queue.Empty:
+        return None
+
+
+def payload(array):
+    """(height, width, bits, codec, bytes) of a Stream V2 image, as it came."""
+    if array.tag != MULTI_DIMENSIONAL:
+        raise ValueError(f"unknown image encoding {array.tag}")
+    (height, width), pixels = array.value
+    if not isinstance(pixels.value, cbor2.CBORTag):
+        return height, width, BITS[pixels.tag], 0, pixels.value
+    if pixels.value.tag != COMPRESSED:
+        raise ValueError(f"unknown pixel encoding {pixels.value.tag}")
+    codec, _, data = pixels.value.value
+    if codec != "bslz4":
+        raise ValueError(f"set the detector's compression to bslz4, not {codec}")
+    return height, width, BITS[pixels.tag], 1, data
+
+
+def series(pipe):
+    start_pullers(pipe)
+    channel = pipe.option("channel", "threshold_1")
+    begin = None
+    while begin is None and not pipe.stopping():
+        message = receive(0.1)
+        if message is not None and message["type"] == "start":
+            begin = message  # images of a series whose start was missed are dropped
+    if begin is None:
+        return
+    sid, expected = begin["series_id"], begin["number_of_images"]
+    height, width = begin["image_size_y"], begin["image_size_x"]
+    bits = int(begin["image_dtype"].removeprefix("uint"))
+    raw = height * width * bits // 8
+    limit = raw + raw // 100 + 4096  # what bslz4 can add to incompressible pixels
+    fields = {"series": sid, "frame": 0, "seq": 0, "expected": expected, "height": height, "width": width,
+              "bits": bits, "codec": 1}
+    pipe.begin_bytes(limit, fields)  # waits for the devices behind to join
+    seen, ended, first, last = set(), False, None, time.monotonic()
+    while not pipe.stopping() and not (ended and len(seen) == expected):
+        message = receive(0.1)
+        if message is None:
+            if ended and time.monotonic() > last + LATE:
+                break
+            continue
+        if message["type"] == "start":
+            held.append(message)  # the next series: this one is over
+            break
+        if message.get("series_id") != sid:
+            continue
+        if message["type"] == "end":
+            ended = True
+        elif message["type"] == "image" and message["image_id"] not in seen:
+            h, w, b, codec, data = payload(message["data"][channel])
+            seen.add(message["image_id"])
+            pipe.publish_bytes(data, {**fields, "frame": message["image_id"], "seq": len(seen) - 1, "codec": codec})
+            first, last = first or time.monotonic(), time.monotonic()
+            device.show(f"series {sid}: {len(seen)} of {expected} images")
+    missing = expected - len(seen)
+    rate = (len(seen) - 1) / (last - first) if first and last > first else 0
+    print(f"{len(seen)} images, {rate:.0f}/s" + (f", {missing} MISSING" if missing else ""), flush=True)
+
+
+device.serve(series, "EigerStream")

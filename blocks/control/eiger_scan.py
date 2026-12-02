@@ -7,12 +7,29 @@ import time
 import urllib.request
 
 
+def wait_for(name):
+    """Waits until the Tango device `name` answers. A detector does not wait for its receiver."""
+    import tango
+
+    for _ in range(300):
+        try:
+            tango.DeviceProxy(name).ping()
+            break
+        except tango.DevFailed:
+            time.sleep(0.2)
+    else:
+        sys.exit(f"{name} does not answer")
+    time.sleep(1)  # its pullers connect as its first series begins
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--detector", required=True, help="address, as host:port")
     parser.add_argument("--frames", type=int, default=169)
     parser.add_argument("--period", type=float, default=0.1, help="seconds per frame")
     parser.add_argument("--scans", type=int, default=1, help="how many scans, one after another")
+    parser.add_argument("--wait-for", metavar="DEVICE",
+                        help="a Tango device that must be running first, such as the detector's front device")
     args = parser.parse_args()
 
     def put(path, value=None, module="detector"):
@@ -38,6 +55,8 @@ def main():
     put("config/nimages", args.frames)
     put("config/frame_time", args.period)
     put("config/count_time", args.period * 0.9)
+    if args.wait_for:
+        wait_for(args.wait_for)
     for _ in range(args.scans):
         put("command/arm")
         print("scan started", flush=True)

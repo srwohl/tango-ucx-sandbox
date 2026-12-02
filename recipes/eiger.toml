@@ -1,0 +1,44 @@
+# An EIGER2 streams DECTRIS Stream V2 to a front device of several ZMQ pullers. The front publishes
+# the images still compressed. Three decoders share them as pullers, a merge puts them back in order,
+# and a meter counts them and measures the rate. `--set scan.period=0.002` asks for 500 frames/s.
+
+[detector]
+program = "sources/eiger_simulator"
+size = "512x512"               # synthetic frames, width x height
+http = "127.0.0.1:{port.http}"
+stream = "tcp://127.0.0.1:{port.stream}"
+
+[front]
+block = "sources/eiger_stream"
+stream = "tcp://127.0.0.1:{port.stream}"
+pullers = 2                    # ZMQ sockets, each drained by its own thread
+queue = 1000                   # images held in memory while the devices behind are slower
+budget_mib = 16
+show = true
+
+[decode]
+block = "transforms/bslz4_decode"
+upstream = "front"
+delivery = "pull"
+range = 4                      # frames at each turn
+instances = 3
+
+[merge]
+block = "transforms/merge"
+upstream = "decode"
+
+[meter]
+block = "sinks/meter"
+upstream = "merge"
+publishes = false
+show = true
+
+[scan]
+program = "control/eiger_scan"
+detector = "127.0.0.1:{port.http}"
+wait_for = "{device.front}"
+frames = 500
+period = 0.005                 # seconds per frame: 200 frames/s
+scans = 1
+once = true
+show = true

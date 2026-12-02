@@ -134,14 +134,22 @@ class Pipe:
         if self._layout is None:
             if not limit:
                 raise ValueError("the first opaque frame of a series must give the limit of its frames")
-            self._start(((), "bytes", tuple(fields)), fields, limit)
-        elif self._layout[1] != "bytes" or self._layout[2] != tuple(fields):
+            self.begin_bytes(limit, fields)
+        if self._layout[1] != "bytes" or self._layout[2] != tuple(fields):
             raise ValueError(f"this series has frames of {self._layout}, not opaque frames with {tuple(fields)}")
         if data.nbytes > self._limit:
             raise ValueError(f"a frame of {data.nbytes} bytes is longer than this series' {self._limit}")
         values = np.array(tuple(fields.values()), self._field_dtype).tobytes() if fields else b""
         if not self._native.publish_bytes(np.ascontiguousarray(data), values):
             raise Stopping
+
+    def begin_bytes(self, limit, fields={}):
+        """Starts an opaque series before its first frame, once its subscribers have joined.
+
+        `fields` is an example of the fields of every frame: their names and types count, not their values.
+        """
+        fields = {name: value for name, value in fields.items() if name != "index"}
+        self._start(((), "bytes", tuple(fields)), fields, limit)
 
     def _start(self, layout, fields, limit=0):
         shape, dtype, _ = layout
