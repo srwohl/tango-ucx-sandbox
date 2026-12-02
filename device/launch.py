@@ -33,7 +33,8 @@ class Launcher:
 
     def __init__(self, attach=False):
         self.attach = attach
-        self.logs = Path(tempfile.mkdtemp(prefix="tango-ucx-pipeline-"))
+        # In the system's temporary folder, unless SANDBOX_LOGS names another, as the tests do.
+        self.logs = Path(tempfile.mkdtemp(prefix="tango-ucx-pipeline-", dir=os.environ.get("SANDBOX_LOGS")))
         self.running = []
         self.registered = []
         self.once = set()
