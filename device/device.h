@@ -1,0 +1,39 @@
+#pragma once
+
+#include <tango-ucx/tango.h>
+
+#include <tango/tango.h>
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <stop_token>
+#include <string>
+
+struct Pipe
+{
+    Tango::DeviceImpl &tango;
+    TangoUcx::Publisher &publisher;
+    std::stop_token stop;
+    std::uint64_t budget; // bytes of source slots, and of each receive ring
+    std::atomic<double> &delay_ms; // extra time per frame, the Tango attribute of that name
+
+    std::string property(const std::string &name);
+    // Starts a new series once `start_every` (a device property, 1 by default) every subscribers
+    // have joined. Throws if they do not.
+    void begin(const TangoUcx::Description &description);
+    // Waits for a free slot. Empty only when the device is stopping.
+    std::optional<TangoUcx::Slot> slot();
+    // Waits for the next batch. Empty at the end of the series or when the device is stopping.
+    std::optional<TangoUcx::Batch> read(TangoUcx::Subscription &subscription);
+};
+
+using Pixel = std::uint16_t;
+std::span<const Pixel> pixels(const TangoUcx::Batch &batch);
+std::span<Pixel> pixels(TangoUcx::Slot &slot);
+void copy_fields(const TangoUcx::Batch &from, TangoUcx::Slot &to);
+
+// Runs a Tango server whose devices call series() again and again, once per series.
+int serve(int argc, char *argv[], const char *class_name, std::function<void(Pipe &)> series);

@@ -1,0 +1,143 @@
+"""Starts Tango device servers and other programs together, and stops them together."""
+
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def interrupted(*_):
+    # Under "pixi run", Ctrl-C arrives twice. The second must not cut the cleanup short.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
+class Launcher:
+    """A context in which programs run. By default it has its own Tango database.
+
+    With `attach`, it uses the database in TANGO_HOST and removes its devices from it at the end.
+    """
+
+    def __init__(self, attach=False):
+        self.attach = attach
+        self.logs = Path(tempfile.mkdtemp(prefix="tango-ucx-pipeline-"))
+        self.running = []
+        self.registered = []
+        self.once = set()
+        self.boxes = []  # of the live view
+        self.trace = tempfile.mkdtemp(prefix="tango-ucx-trace-", dir="/dev/shm")
+        os.environ["TANGO_UCX_TRACE_DIR"] = self.trace
+
+    def __enter__(self):
+        signal.signal(signal.SIGINT, interrupted)
+        signal.signal(signal.SIGTERM, interrupted)
+        try:
+            self._connect()
+        except BaseException:
+            self._stop()
+            raise
+        print(f"TANGO_HOST={os.environ['TANGO_HOST']}  logs in {self.logs}", flush=True)
+        return self
+
+    def __exit__(self, kind, *_):
+        self._stop()
+        return kind is KeyboardInterrupt
+
+    def _connect(self):
+        import_error = "set TANGO_HOST to the Tango database of the camera"
+        if self.attach and "TANGO_HOST" not in os.environ:
+            sys.exit(import_error)
+        if not self.attach:
+            port = free_port()
+            os.environ["TANGO_HOST"] = f"127.0.0.1:{port}"
+            os.environ["PYTANGO_DATABASE_NAME"] = str(self.logs / "tango.db")
+            self.program("database", [sys.executable, "-m", "tango.databaseds.database", "--port", str(port), "2"])
+        import tango
+
+        for _ in range(100):
+            try:
+                self.db = tango.Database()
+                return
+            except tango.DevFailed:
+                time.sleep(0.2)
+        sys.exit(f"no Tango database answers at {os.environ['TANGO_HOST']}")
+
+    def program(self, name, command, show=False, once=False):
+        """Starts a program. `show` prints its output here. Unless `once`, it must keep running."""
+        output = None if show else open(self.logs / f"{name}.log", "w")
+        # Its own process group, so Ctrl-C reaches only the launcher and the stop order holds.
+        process = subprocess.Popen(command, stdout=output, stderr=output, process_group=0)
+        self.running.append((name, process))
+        if once:
+            self.once.add(name)
+        return process.pid
+
+    def device(self, program, name, show=False, **properties):
+        """Registers a device of a server program (a .py file or an executable) and starts it."""
+        import tango
+
+        program = Path(program)
+        server = f"{program.stem}/{name.replace('/', '-')}"
+        if self.db.get_device_exported(name).value_string:
+            sys.exit(f"the device {name} is already running in this Tango database")
+        info = tango.DbDevInfo()
+        info.server, info._class, info.name = server, program.stem.capitalize(), name
+        self.db.add_device(info)
+        self.registered.append((server, name))
+        self.db.put_device_property(name, {key: [str(value)] for key, value in properties.items()})
+        command = [sys.executable, program] if program.suffix == ".py" else [program]
+        pid = self.program(server.replace("/", "-"), [*command, server.split("/")[1]], show)
+        self.box(name.split("/")[-1] if name.split("/")[-1] != "1" else program.stem, pid, name,
+                 properties.get("upstream"))
+
+    def box(self, title, pid=None, device=None, upstream=None):
+        """Gives a program, or a device that runs elsewhere, a box in the live view."""
+        self.boxes.append({"title": title, "pid": pid, "device": device, "upstream": upstream})
+
+    def view(self, port):
+        """Starts the live view of all boxes so far."""
+        boxes = self.logs / "boxes.json"
+        boxes.write_text(json.dumps(self.boxes))
+        view = Path(__file__).parent.parent / "view.py"
+        self.program("view", [sys.executable, view, str(port), boxes])
+        print(f"open http://127.0.0.1:{port}", flush=True)
+
+    def wait(self):
+        """Returns when a program stops, or on Ctrl-C."""
+        while True:
+            for name, process in self.running:
+                code = process.poll()
+                if code is not None and not (name in self.once and code == 0):
+                    log = self.logs / f"{name}.log"
+                    sys.exit(f"{log.read_text() if log.exists() else ''}{name} stopped with "
+                             f"{signal.Signals(-code).name if code < 0 else f'exit code {code}'}. Logs are in {self.logs}")
+            time.sleep(0.5)
+
+    def _stop(self):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        for _, process in reversed(self.running):
+            process.terminate()
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        shutil.rmtree(self.trace, ignore_errors=True)
+        if self.attach:
+            for server, name in self.registered:
+                self.db.delete_device(name)
+                self.db.delete_server(server)
