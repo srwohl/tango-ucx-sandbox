@@ -110,7 +110,7 @@ arrive in GPU memory as CuPy arrays and it publishes from GPU memory; UCX moves 
 with CUDA IPC. `device.array_module(image)` gives NumPy or CuPy, so one block runs on either, as
 `blocks/transforms/stage.py` does in [recipes/beam-gpu.toml](recipes/beam-gpu.toml). A block may
 publish a NumPy or a CuPy array whatever its memory; the library copies where needed. Opaque frames
-are published from host memory only, for now.
+too: compressed bytes can arrive in GPU memory and be published from it.
 
 **Opaque frames.** `pipe.publish_bytes(data, fields, limit)` publishes bytes of any length up to
 `limit`, such as a compressed image. A subscriber receives each as a byte array of its length.

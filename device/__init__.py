@@ -182,10 +182,14 @@ class Pipe:
 
         The first call starts the series and must give `limit`. All its frames have the same fields.
         """
-        if self._native.gpu >= 0:
-            raise NotImplementedError("opaque frames are published from host memory only: set memory to host")
+        gpu = self._native.gpu >= 0
         data = np.frombuffer(data, np.uint8) if isinstance(data, (bytes, bytearray, memoryview)) else data
-        data = data.get() if _on_gpu(data) else data
+        if gpu:
+            import cupy
+
+            data = cupy.ascontiguousarray(cupy.asarray(data))  # uploads host bytes
+        else:
+            data = np.ascontiguousarray(data.get() if _on_gpu(data) else data)
         fields = {name: value for name, value in fields.items() if name != "index"}
         if self._layout is None:
             if not limit:
@@ -196,7 +200,14 @@ class Pipe:
         if data.nbytes > self._limit:
             raise ValueError(f"a frame of {data.nbytes} bytes is longer than this series' {self._limit}")
         values = np.array(tuple(fields.values()), self._field_dtype).tobytes() if fields else b""
-        if not self._native.publish_bytes(np.ascontiguousarray(data), values):
+        if gpu:
+            slot = self._native.gpu_slot(data.nbytes)
+            if slot is None:
+                raise Stopping
+            cupy.cuda.runtime.memcpyAsync(slot.pointer, data.data.ptr, data.nbytes,
+                                          cupy.cuda.runtime.memcpyDeviceToDevice, 0)
+            slot.publish(values)
+        elif not self._native.publish_bytes(data, values):
             raise Stopping
 
     def begin_bytes(self, limit, fields={}):

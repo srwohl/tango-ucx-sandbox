@@ -20,8 +20,13 @@ def frames(text):
 
 
 def test_pullers_share_every_frame_once():
-    process = subprocess.Popen([sys.executable, ROOT / "run.py", "pull", "--port", "0", "--set", "source.frames=60"],
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    check_shares()
+
+
+def check_shares(*options):
+    """Runs the pull recipe with 60 frames, and checks that the pullers' shares add up to them all."""
+    process = subprocess.Popen([sys.executable, ROOT / "run.py", "pull", "--port", "0", "--set", "source.frames=60",
+                                *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     limit = threading.Timer(60, process.terminate)
     limit.start()
     reports, seen = [], []

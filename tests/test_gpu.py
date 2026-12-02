@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from test_pull import check_shares
 
 ROOT = Path(__file__).parent.parent
 
@@ -38,3 +39,8 @@ def test_stages_in_gpu_memory_lose_nothing():
         process.wait(30)
     assert [frames for frames, _, _ in found] == [25, 50, 25, 50], "".join(seen)
     assert all(gaps == 0 and error < 0.1 for _, gaps, error in found)
+
+
+@pytest.mark.parametrize("source, check", [("cuda:0", "cuda:0"), ("cuda:0", "host"), ("host", "cuda:0")])
+def test_opaque_frames_in_gpu_memory(source, check):
+    check_shares("--set", f"source.memory={source}", "--set", f"check.memory={check}")

@@ -42,33 +42,38 @@ bool publish(Pipe &pipe, py::buffer image, const std::string &fields)
 }
 
 // A source slot in GPU memory. Python copies the frame to `pointer` on the default CUDA stream, then
-// publishes it.
+// publishes it. An opaque frame's slot is of its length.
 struct GpuSlot
 {
     TangoUcx::Slot slot;
     std::uintptr_t pointer = 0;
     std::size_t bytes = 0;
+    bool opaque = false;
 
     void publish(const std::string &fields)
     {
         std::memcpy(slot.fields().data(), fields.data(), slot.fields().size());
         py::gil_scoped_release release;
-        std::move(slot).publish();
+        if(opaque)
+            std::move(slot).publish_bytes(bytes);
+        else
+            std::move(slot).publish();
     }
 };
 
-py::object gpu_slot(Pipe &pipe)
+// `bytes` 0 for an array frame, else the length of an opaque one.
+py::object gpu_slot(Pipe &pipe, std::size_t bytes)
 {
     std::optional<TangoUcx::Slot> slot;
     {
         py::gil_scoped_release release;
-        slot = pipe.slot();
+        slot = bytes ? pipe.slot(bytes) : pipe.slot();
     }
     if(!slot)
         return py::none();
     auto pointer = reinterpret_cast<std::uintptr_t>(slot->gpu_payload(TangoUcx::GpuStream{}));
-    const auto bytes = slot->payload_bytes();
-    return py::cast(GpuSlot{std::move(*slot), pointer, bytes});
+    const auto size = bytes ? bytes : slot->payload_bytes();
+    return py::cast(GpuSlot{std::move(*slot), pointer, size, bytes != 0});
 }
 
 bool publish_bytes(Pipe &pipe, py::buffer data, const std::string &fields)
@@ -196,7 +201,7 @@ PYBIND11_MODULE(_device, module)
         .def_readonly("budget", &Pipe::budget)
         .def_property_readonly("name", [](const Pipe &pipe) { return pipe.tango.get_name(); })
         .def_readonly("gpu", &Pipe::gpu)
-        .def("gpu_slot", &gpu_slot)
+        .def("gpu_slot", &gpu_slot, py::arg("bytes") = 0)
         .def("property", &Pipe::property, py::call_guard<py::gil_scoped_release>())
         .def("begin", &begin, py::call_guard<py::gil_scoped_release>())
         .def("publish", &publish)

@@ -4,8 +4,6 @@ As one of several pullers it receives a share of the frames. The report names it
 shares can be checked to add up: "check: 20 frames, 0 wrong, frames 0-3,12-15,24-27".
 """
 
-import numpy as np
-
 import device
 
 
@@ -24,7 +22,7 @@ def series(pipe):
     received, wrong = [], 0
     for data, fields in pipe.frames(pipe.property("upstream")):
         frame, length = int(fields["frame"]), int(fields["length"])
-        if len(data) != length or np.any(data != (frame * 17 + 3) & 255):
+        if len(data) != length or bool((data != (frame * 17 + 3) & 255).any()):  # host or GPU memory
             wrong += 1
         received.append(frame)
         device.show(f"{len(received)} frames, {wrong} wrong")
