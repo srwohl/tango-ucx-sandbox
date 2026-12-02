@@ -9,6 +9,7 @@ It is meant to be read, run and copied. The same few lines serve three cases.
 | Beam tracking | a Basler camera under LimaCCDs | `pixi run demo --set camera.device=DEVICE` |
 | Work sharing | opaque test frames, three pullers | `pixi run demo pull` |
 | EIGER front, decoders as pullers | a simulated EIGER2 over Stream V2 | `pixi run demo eiger` |
+| EIGER to HDF5, two writers as pullers | a simulated EIGER2 over Stream V2 | `pixi run demo eiger-hdf5` |
 | [Live ptychography](recipes/ptycho.md) | an EIGER detector over Stream V2 | `pixi run -e cuda demo ptycho` |
 
 ```mermaid

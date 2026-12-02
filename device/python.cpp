@@ -150,6 +150,7 @@ PYBIND11_MODULE(_device, module)
 {
     py::class_<Pipe>(module, "Pipe")
         .def_readonly("budget", &Pipe::budget)
+        .def_property_readonly("name", [](const Pipe &pipe) { return pipe.tango.get_name(); })
         .def("property", &Pipe::property, py::call_guard<py::gil_scoped_release>())
         .def("begin", &begin, py::call_guard<py::gil_scoped_release>())
         .def("publish", &publish)

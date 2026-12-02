@@ -66,6 +66,11 @@ class Pipe:
         self._native = native
         self._layout = None
 
+    @property
+    def name(self):
+        """The Tango name of this device, such as demo/eiger/write-0."""
+        return self._native.name
+
     def property(self, name):
         """The Tango property `name` of this device."""
         return self._native.property(name)
