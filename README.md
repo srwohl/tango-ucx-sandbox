@@ -7,7 +7,7 @@ It is meant to be read, run and copied. The same few lines serve three cases.
 |---|---|---|
 | Beam tracking | a simulated camera | `pixi run demo` |
 | Beam tracking | a Basler camera under LimaCCDs | `pixi run demo --set camera.device=DEVICE` |
-| [Live ptychography](ptycho) | an EIGER detector over Stream V2 | `pixi run -e ptycho ptycho` |
+| [Live ptychography](ptycho) | an EIGER detector over Stream V2 | `pixi run -e cuda ptycho` |
 
 ```mermaid
 flowchart LR
