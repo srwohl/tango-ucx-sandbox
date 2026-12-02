@@ -156,7 +156,7 @@ class Pipe:
         if gpu:
             import cupy
 
-            image = cupy.ascontiguousarray(image)  # uploads a NumPy array
+            image = cupy.ascontiguousarray(cupy.asarray(image))  # uploads a NumPy array
         else:
             image = np.ascontiguousarray(image.get() if _on_gpu(image) else image)
         fields = {name: value for name, value in fields.items() if name != "index"}

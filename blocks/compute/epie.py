@@ -41,12 +41,13 @@ class Solver:
         self.object = xp.ones((self.extent, self.extent), xp.complex64)
 
     def add(self, image, x, y):
+        """`image` may be in host or GPU memory. The solver keeps its own copy, where it works."""
         # The detector is mounted upside down, and the sample moves against the beam in y.
-        image = image[::-1]
+        image = xp.asarray(image)[::-1]
         valid = image < 2**31
-        amplitude = np.sqrt(np.where(valid, image, 0)).astype(np.float32)
-        self.valid = xp.asarray(np.fft.ifftshift(valid))
-        self.frames.append(xp.asarray(np.fft.ifftshift(amplitude)))
+        amplitude = xp.sqrt(xp.where(valid, image, 0)).astype(xp.float32)
+        self.valid = xp.fft.ifftshift(valid)
+        self.frames.append(xp.fft.ifftshift(amplitude))
         self.corners.append((round((SCAN_RADIUS - y * 1e-6) / self.pixel), round((SCAN_RADIUS + x * 1e-6) / self.pixel)))
         self.queue.insert(0, len(self.frames) - 1)
         if self.probe is None:

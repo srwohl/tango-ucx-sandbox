@@ -35,6 +35,7 @@ budget_mib = 16
 [solver]
 block = "compute/ptycho_solver"
 upstream = "positions"
+memory = "cuda:0"              # frames arrive in GPU memory, where the solver works
 budget_mib = 64
 show = true
 
