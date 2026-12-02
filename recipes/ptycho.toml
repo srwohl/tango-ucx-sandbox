@@ -6,6 +6,7 @@
 
 [detector]
 program = "sources/eiger_simulator"
+dataset = "nanomax"
 data = "{root}/../testdata/nanomax-ptycho-eiger2x4m"
 out = "{logs}"
 http = "127.0.0.1:{port.http}"
