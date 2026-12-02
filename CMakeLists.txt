@@ -10,8 +10,6 @@ find_package(pybind11 CONFIG REQUIRED)
 add_library(device STATIC device/device.cpp)
 target_include_directories(device PUBLIC .)
 target_link_libraries(device PUBLIC tango-ucx::ucx)
-# GCC 16's devirtualizer emits a vtable that references unexported cppTango symbols.
-target_compile_options(device PUBLIC -fno-devirtualize)
 
 pybind11_add_module(_device device/python.cpp)
 target_link_libraries(_device PRIVATE device)
