@@ -13,6 +13,10 @@ of a series to one only. This device puts the series back together. Each frame c
     seq       0, 1, 2 ... in the order published, without gaps. transforms/merge restores this order.
     expected  images in the series
     height, width, bits, codec (0 raw, 1 bslz4)
+
+The optional property `limit_mib` is the largest compressed image the device takes. By default it is what
+bslz4 can make of incompressible pixels, a little more than the raw image. Real images are much smaller,
+and a smaller limit takes less memory. A larger image is not published, and counted as TOO LARGE.
 """
 
 import queue
@@ -89,11 +93,11 @@ def series(pipe):
     height, width = begin["image_size_y"], begin["image_size_x"]
     bits = int(begin["image_dtype"].removeprefix("uint"))
     raw = height * width * bits // 8
-    limit = raw + raw // 100 + 4096  # what bslz4 can add to incompressible pixels
+    limit = int(float(pipe.option("limit_mib", 0)) * 2**20) or raw + raw // 100 + 4096
     fields = {"series": sid, "frame": 0, "seq": 0, "expected": expected, "height": height, "width": width,
               "bits": bits, "codec": 1}
     pipe.begin_bytes(limit, fields)  # waits for the devices behind to join
-    seen, ended, first, last = set(), False, None, time.monotonic()
+    seen, large, ended, first, last = set(), 0, False, None, time.monotonic()
     while not pipe.stopping() and not (ended and len(seen) == expected):
         message = receive(0.1)
         if message is None:
@@ -109,13 +113,17 @@ def series(pipe):
             ended = True
         elif message["type"] == "image" and message["image_id"] not in seen:
             h, w, b, codec, data = payload(message["data"][channel])
+            if len(data) > limit:
+                large += 1
+                continue
             seen.add(message["image_id"])
             pipe.publish_bytes(data, {**fields, "frame": message["image_id"], "seq": len(seen) - 1, "codec": codec})
             first, last = first or time.monotonic(), time.monotonic()
             device.show(f"series {sid}: {len(seen)} of {expected} images")
-    missing = expected - len(seen)
+    missing = expected - len(seen) - large
     rate = (len(seen) - 1) / (last - first) if first and last > first else 0
-    print(f"{len(seen)} images, {rate:.0f}/s" + (f", {missing} MISSING" if missing else ""), flush=True)
+    print(f"{len(seen)} images, {rate:.0f}/s" + (f", {missing} MISSING" if missing else "")
+          + (f", {large} TOO LARGE" if large else ""), flush=True)
 
 
 device.serve(series, "EigerStream")

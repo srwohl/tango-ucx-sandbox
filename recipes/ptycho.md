@@ -4,12 +4,14 @@ An EIGER detector scans a sample. The picture of the sample appears while the sc
 
 ```mermaid
 flowchart LR
-    simulator["EIGER simulator"] -->|Stream V2| eiger -->|every| solver
-    eiger & solver -.->|latest| view
+    simulator["EIGER simulator"] -->|Stream V2| front -->|every| decode -->|every| positions -->|every| solver
+    front & decode & positions & solver -.->|latest| view
 ```
 
-`eiger` receives DECTRIS Stream V2, decodes the region around the beam and attaches the position of
-the sample to each frame. `solver` reconstructs the sample on the GPU and publishes the picture.
+`front` receives DECTRIS Stream V2 and publishes the images still compressed. `decode` keeps the
+region around the beam, and `positions` attaches the position of the sample to each frame. `solver`
+reconstructs the sample on the GPU and publishes the picture. All but the solver are the same blocks as
+in the [eiger](eiger.toml) recipe.
 
 ## Run
 
@@ -31,7 +33,9 @@ A CUDA GPU is required for a live picture. The data are expected in
 |---|---|
 | [ptycho.toml](ptycho.toml) | The recipe |
 | [../blocks/sources/eiger_simulator.py](../blocks/sources/eiger_simulator.py) | Sets up the EIGER simulator, which is not a device |
-| [../blocks/sources/eiger.py](../blocks/sources/eiger.py) | The detector device |
+| [../blocks/sources/eiger_stream.py](../blocks/sources/eiger_stream.py) | The detector's front device |
+| [../blocks/transforms/bslz4_decode.py](../blocks/transforms/bslz4_decode.py) | Decodes a region of each image |
+| [../blocks/transforms/positions.py](../blocks/transforms/positions.py) | Attaches the sample positions |
 | [../blocks/compute/ptycho_solver.py](../blocks/compute/ptycho_solver.py) | The device that runs the reconstruction |
 | [../blocks/compute/epie.py](../blocks/compute/epie.py) | The reconstruction, without Tango |
 | [../blocks/control/eiger_scan.py](../blocks/control/eiger_scan.py) | The commands that a control system sends to the detector |
@@ -41,7 +45,7 @@ A CUDA GPU is required for a live picture. The data are expected in
 **Pressure.** The solver copies each frame to the GPU and releases it. It does not hold the detector
 up. A new scan interrupts the refinement of the last one.
 
-**Lost images.** A detector does not wait. If the detector device cannot keep up, images are lost
+**Lost images.** A detector does not wait. If the front device cannot keep up, images are lost
 before tango-ucx sees them. The device counts them and prints `MISSING`.
 
 ## Credit

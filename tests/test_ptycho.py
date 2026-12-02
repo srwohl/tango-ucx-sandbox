@@ -36,7 +36,7 @@ def test_a_scan_is_reconstructed():
     limit = threading.Timer(120, process.terminate)
     limit.start()
     try:
-        assert find(process, r"^(\d+ images.*)")[1] == "169 images"
+        assert find(process, r"^(\d+ images)(, \d+/s)(.*)").group(1, 3) == ("169 images", "")
         assert float(find(process, r"error ([\d.]+)")[1]) < 0.005
     finally:
         limit.cancel()

@@ -1,4 +1,8 @@
-"""Decodes the opaque frames of sources/eiger_stream into images. Several can share the work as pullers."""
+"""Decodes the opaque frames of sources/eiger_stream into images. Several can share the work as pullers.
+
+The optional property `roi` ("top,left,side") keeps only that square, so that large frames do not travel
+further than this device.
+"""
 
 import struct
 
@@ -20,8 +24,13 @@ def decode(data, fields):
 
 
 def series(pipe):
+    roi = pipe.option("roi", "")
+    top, left, side = (int(n) for n in roi.split(",")) if roi else (0, 0, None)
     for data, fields in pipe.frames(pipe.property("upstream")):
-        pipe.publish(decode(data, fields), fields)
+        image = decode(data, fields)
+        if side:
+            image = image[top:top + side, left:left + side]
+        pipe.publish(image, fields)
 
 
 device.serve(series, "Bslz4Decode")
