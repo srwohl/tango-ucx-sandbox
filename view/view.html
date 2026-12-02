@@ -7,14 +7,17 @@
   header b { font-size: 17px; } header label { display: flex; gap: .4rem; align-items: center; }
   #live::before { content: '●'; color: #c0392b; margin-right: .3rem; } #live.on::before { color: #3fbf7f; }
   canvas { display: block; width: 100%; }
-  #delays { display: flex; } #delays > div { flex: 1; padding: 0 1.4rem; } input[type=range] { width: 60%; vertical-align: middle; }
+  #settings { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; padding: .6rem 1.4rem; }
+  #settings fieldset { border: 1px solid #c9d3de; border-radius: 6px; padding: .3rem .8rem .5rem; min-width: 15rem; }
+  #settings legend { font-weight: 600; } #settings label { display: grid; grid-template-columns: 6.5rem 1fr 4.5rem; gap: .5rem; align-items: center; }
+  #settings output { text-align: right; font-variant-numeric: tabular-nums; }
   #key { padding: .8rem 1.4rem; color: #526174; } #key i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin: 0 .3rem 0 1rem; vertical-align: -1px; }
 </style>
 <header><b>tango-ucx live</b><span id="live">connecting</span>
   <label>flight time <input id="flight" type="range" min="100" max="2000" value="450"></label>
   <label><input id="freeze" type="checkbox"> freeze</label></header>
 <canvas id="canvas"></canvas>
-<div id="delays"></div>
+<div id="settings"></div>
 <div id="key">Source slots <i style="background:#e8edf3"></i>free <i style="background:#d8e8ff"></i>granted
   <i style="background:#ffd98a"></i>being filled <i style="background:#9be3b5"></i>published
   <i style="background:hsl(47 70% 62%)"></i>being sent, coloured by frame. Receive ring
@@ -162,7 +165,7 @@ events.onopen = () => { $('live').className = 'on'; $('live').textContent = 'liv
 events.onerror = () => { $('live').className = ''; $('live').textContent = 'reconnecting'; };
 events.addEventListener('past', whenLive(applyPast));
 events.addEventListener('trace', whenLive(apply));
-events.addEventListener('state', whenLive(d => { state = d; syncDelays(); }));
+events.addEventListener('state', whenLive(d => { state = d; syncSettings(); }));
 events.addEventListener('image', whenLive(d => {
   const pic = pictures[d.device] ||= { canvas: document.createElement('canvas') }, bytes = atob(d.data), image = new ImageData(d.w, d.h);
   for (let i = 0; i < bytes.length; i++) { const v = bytes.charCodeAt(i); image.data[4 * i] = image.data[4 * i + 1] = image.data[4 * i + 2] = v; image.data[4 * i + 3] = 255; }
@@ -170,19 +173,30 @@ events.addEventListener('image', whenLive(d => {
   Object.assign(pic, { w: d.w, h: d.h, shape: d.shape, index: d.index });
 }));
 $('freeze').onchange = () => { if (!$('freeze').checked) { pending.forEach(f => f()); pending = []; flying = []; } };
-const sliders = {};
-function syncDelays() {
+// A slider for every setting a device declares, such as a camera's fps and every device's delay_ms.
+const sliders = {}, shown = v => +(+v).toPrecision(3);
+function syncSettings() {
   for (const box of BOXES) {
-    const delay = state.devices[box.device]?.delay_ms;
-    if (delay != null && !sliders[box.device]) {
-      const div = document.createElement('div'), input = document.createElement('input'), label = document.createElement('span');
-      Object.assign(input, { type: 'range', min: 0, max: 200, step: 5 });
-      input.oninput = () => label.textContent = ` ${box.title} delay ${input.value} ms`;
-      input.onchange = () => fetch('/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: box.device, delay_ms: +input.value }) });
-      div.append(input, label); $('delays').append(div); sliders[box.device] = { input, label };
+    const name = box.controls;
+    for (const s of state.devices[name]?.settings ?? []) {
+      const key = `${name} ${s.name}`;
+      if (!sliders[key]) {
+        let set = document.querySelector(`fieldset[data-device="${name}"]`);
+        if (!set) {
+          set = Object.assign(document.createElement('fieldset'), { innerHTML: `<legend>${box.title}</legend>` });
+          set.dataset.device = name; $('settings').append(set);
+        }
+        const label = document.createElement('label'), input = document.createElement('input'), out = document.createElement('output');
+        Object.assign(input, { type: 'range', min: s.low, max: s.high, step: (s.high - s.low) / 200 });
+        label.title = s.description; label.append(s.name, input, out); set.append(label);
+        input.oninput = () => out.textContent = shown(input.value);
+        input.onchange = () => fetch('/control', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ device: name, name: s.name, value: +input.value }) });
+        sliders[key] = { input, out };
+      }
+      const { input, out } = sliders[key];
+      if (document.activeElement !== input) { input.value = s.value; out.textContent = shown(s.value); }
     }
-    const s = sliders[box.device];
-    if (s && delay != null && document.activeElement !== s.input) { s.input.value = delay; s.label.textContent = ` ${box.title} delay ${delay} ms`; }
   }
 }
 requestAnimationFrame(draw);

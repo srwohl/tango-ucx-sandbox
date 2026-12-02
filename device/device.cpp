@@ -4,6 +4,9 @@
 #include <chrono>
 #include <cstring>
 #include <iostream>
+#include <map>
+#include <mutex>
+#include <sstream>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -17,6 +20,15 @@ auto in(std::chrono::milliseconds d)
 
 const char *server_class;
 std::function<void(Pipe &)> server_series;
+std::vector<Setting> server_settings;
+
+std::string quoted(const std::string &text)
+{
+    std::string out = "\"";
+    for(char c : text)
+        out += c == '"' || c == '\\' ? std::string("\\") + c : std::string(1, c);
+    return out + "\"";
+}
 
 class TangoDevice : public TANGO_BASE_CLASS
 {
@@ -36,6 +48,11 @@ class TangoDevice : public TANGO_BASE_CLASS
         limits.allow_every = true;
         gpu = memory(text("memory", "host"));
         limits.gpu = gpu;
+        for(const auto &s : server_settings)
+        {
+            const auto first = text(s.name.c_str(), "");
+            values[s.name] = std::clamp(first.empty() ? s.value : std::stod(first), s.low, s.high);
+        }
         publisher.emplace(limits);
         TangoUcx::attach_publisher(*this, *publisher);
         set_state(Tango::ON);
@@ -77,14 +94,41 @@ class TangoDevice : public TANGO_BASE_CLASS
         publisher.reset();
     }
 
-    std::atomic<double> delay_ms{0};
-    double delay_read = 0;
+    double get(const std::string &name)
+    {
+        std::lock_guard hold(lock);
+        return values.at(name);
+    }
+    void set(const std::string &name, double value)
+    {
+        std::lock_guard hold(lock);
+        values.at(name) = value;
+    }
+    // The settings with their values and ranges, as JSON for the live view.
+    std::string settings()
+    {
+        std::ostringstream out;
+        out << "[";
+        for(std::size_t i = 0; i < server_settings.size(); ++i)
+        {
+            const auto &s = server_settings[i];
+            out << (i ? "," : "") << "{\"name\":" << quoted(s.name) << ",\"value\":" << get(s.name)
+                << ",\"low\":" << s.low << ",\"high\":" << s.high << ",\"description\":" << quoted(s.description)
+                << "}";
+        }
+        out << "]";
+        return out.str();
+    }
+
+    std::map<std::string, double> reads; // what a read of each setting attribute returns
+    std::string settings_read;
+    char *settings_pointer = nullptr;
     int gpu = -1;
 
   private:
     void work(std::stop_token stop)
     {
-        Pipe pipe{*this, *publisher, stop, std::uint64_t(number("budget_mib", 64)) << 20, delay_ms, gpu};
+        Pipe pipe{*this, *publisher, stop, std::uint64_t(number("budget_mib", 64)) << 20, gpu};
         std::string last;
         auto waiting = [&](const std::string &why)
         {
@@ -114,23 +158,49 @@ class TangoDevice : public TANGO_BASE_CLASS
 
     std::optional<TangoUcx::Publisher> publisher;
     std::jthread worker;
+    std::mutex lock;
+    std::map<std::string, double> values; // of the settings
 };
 
-class DelayAttribute : public Tango::Attr
+class SettingAttribute : public Tango::Attr
 {
   public:
-    DelayAttribute() : Tango::Attr("delay_ms", Tango::DEV_DOUBLE, Tango::READ_WRITE) {}
+    explicit SettingAttribute(const Setting &s) : Tango::Attr(s.name.c_str(), Tango::DEV_DOUBLE, Tango::READ_WRITE), s(s)
+    {
+        Tango::UserDefaultAttrProp properties;
+        properties.set_min_value(std::to_string(s.low).c_str());
+        properties.set_max_value(std::to_string(s.high).c_str());
+        properties.set_description(s.description.c_str());
+        set_default_properties(properties);
+    }
     void read(Tango::DeviceImpl *d, Tango::Attribute &attribute) override
     {
         auto &device = static_cast<TangoDevice &>(*d);
-        device.delay_read = device.delay_ms;
-        attribute.set_value(&device.delay_read);
+        auto &value = device.reads[s.name];
+        value = device.get(s.name);
+        attribute.set_value(&value);
     }
     void write(Tango::DeviceImpl *d, Tango::WAttribute &attribute) override
     {
         Tango::DevDouble value = 0;
         attribute.get_write_value(value);
-        static_cast<TangoDevice &>(*d).delay_ms = std::clamp(value, 0., 10000.);
+        static_cast<TangoDevice &>(*d).set(s.name, std::clamp(value, s.low, s.high));
+    }
+
+  private:
+    Setting s;
+};
+
+class SettingsAttribute : public Tango::Attr
+{
+  public:
+    SettingsAttribute() : Tango::Attr("Settings", Tango::DEV_STRING, Tango::READ) {}
+    void read(Tango::DeviceImpl *d, Tango::Attribute &attribute) override
+    {
+        auto &device = static_cast<TangoDevice &>(*d);
+        device.settings_read = device.settings();
+        device.settings_pointer = device.settings_read.data();
+        attribute.set_value(&device.settings_pointer);
     }
 };
 
@@ -145,7 +215,9 @@ class TangoClass : public Tango::DeviceClass
     void attribute_factory(std::vector<Tango::Attr *> &attributes) override
     {
         TangoUcx::install_ucx_attributes(attributes);
-        attributes.push_back(new DelayAttribute);
+        for(const auto &s : server_settings)
+            attributes.push_back(new SettingAttribute(s));
+        attributes.push_back(new SettingsAttribute);
     }
     void device_factory(const Tango::DevVarStringArray *names) override
     {
@@ -166,6 +238,11 @@ struct Server : Tango::DServer
     }
 };
 } // namespace
+
+double Pipe::setting(const std::string &name) const
+{
+    return static_cast<TangoDevice &>(tango).get(name);
+}
 
 std::string Pipe::property(const std::string &name)
 {
@@ -197,7 +274,7 @@ namespace
 // The extra time per frame of the delay_ms attribute.
 void delay(const Pipe &pipe)
 {
-    const std::chrono::duration<double, std::milli> extra(pipe.delay_ms.load());
+    const std::chrono::duration<double, std::milli> extra(pipe.setting("delay_ms"));
     for(auto until = std::chrono::steady_clock::now() + extra;
         !pipe.stop.stop_requested() && std::chrono::steady_clock::now() < until;)
         std::this_thread::sleep_for(std::min<std::chrono::duration<double, std::milli>>(
@@ -253,11 +330,14 @@ void copy_fields(const TangoUcx::Batch &from, TangoUcx::Slot &to)
     std::memcpy(to.fields().data(), static_cast<const std::byte *>(from.records()) + 16, to.fields().size());
 }
 
-int serve(int argc, char *argv[], const char *class_name, std::function<void(Pipe &)> series)
+int serve(int argc, char *argv[], const char *class_name, std::function<void(Pipe &)> series,
+          std::vector<Setting> settings)
 try
 {
     server_class = class_name;
     server_series = std::move(series);
+    server_settings = {{"delay_ms", 0, 0, 1000, "extra time per frame, in milliseconds"}};
+    server_settings.insert(server_settings.end(), settings.begin(), settings.end());
     auto *util = Tango::Util::init(argc, argv);
     util->register_dserver_constructor(
         [](Tango::DeviceClass *c, const std::string &name, const std::string &description, Tango::DevState state,

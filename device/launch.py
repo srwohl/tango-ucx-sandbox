@@ -105,11 +105,15 @@ class Launcher:
         command = [sys.executable, program] if program.suffix == ".py" else [program]
         pid = self.program(server.replace("/", "-"), [*command, server.split("/")[1]], show)
         self.box(name.split("/")[-1] if name.split("/")[-1] != "1" else program.stem, pid,
-                 name if publishes else None, properties.get("upstream"))
+                 name if publishes else None, properties.get("upstream"), controls=name)
 
-    def box(self, title, pid=None, device=None, upstream=None):
-        """Gives a program, or a device that runs elsewhere, a box in the live view."""
-        self.boxes.append({"title": title, "pid": pid, "device": device, "upstream": upstream})
+    def box(self, title, pid=None, device=None, upstream=None, controls=None):
+        """Gives a program, or a device that runs elsewhere, a box in the live view.
+
+        `device` has its images shown; `controls`, a device of ours, has its settings shown.
+        """
+        self.boxes.append({"title": title, "pid": pid, "device": device, "upstream": upstream,
+                           "controls": controls or device})
 
     def view(self, port):
         """Starts the live view of all boxes so far."""

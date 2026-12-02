@@ -108,6 +108,13 @@ class Pipe:
         """The Tango property `name` of this device."""
         return self._native.property(name)
 
+    def setting(self, name):
+        """The current value of a setting this device declared to serve(), or of delay_ms.
+
+        A setting can change while the device runs: read it again for each frame.
+        """
+        return self._native.setting(name)
+
     def option(self, name, default):
         """The Tango property `name` of this device, or `default` when it is not set."""
         try:
@@ -143,6 +150,8 @@ class Pipe:
                 frame = frames.read(timeout=0.1)
                 if frame is not None:
                     yield frame
+                    if self._layout is None:
+                        _wait(self, self.setting("delay_ms") / 1000)  # it publishes nothing: publish() has no delay
                 elif frames.ended:
                     return
 
@@ -252,8 +261,19 @@ def show(text, points=(), truth=()):
     path.with_suffix(".new").replace(path)
 
 
-def serve(series, class_name):
-    """Runs a Tango device server that calls series(pipe) again and again, once per series."""
+def _wait(pipe, seconds):
+    end = time.monotonic() + seconds
+    while not pipe.stopping() and time.monotonic() < end:
+        time.sleep(min(0.05, end - time.monotonic()))
+
+
+def serve(series, class_name, settings={}):
+    """Runs a Tango device server that calls series(pipe) again and again, once per series.
+
+    `settings` are numbers the device lets change while it runs, each name to (first value, lowest,
+    highest, description). They appear in the live view. A device property of a setting's name, as a
+    recipe sets it, overrides the first value. Every device also has delay_ms, the extra time per frame.
+    """
 
     def call(native):
         try:
@@ -270,4 +290,6 @@ def serve(series, class_name):
         return ""
 
     # The server is named after its program file, as the launcher registers it.
-    sys.exit(_device.serve([Path(sys.argv[0]).stem, *sys.argv[1:]], class_name, call))
+    declared = [(name, float(first), float(low), float(high), text)
+                for name, (first, low, high, text) in settings.items()]
+    sys.exit(_device.serve([Path(sys.argv[0]).stem, *sys.argv[1:]], class_name, call, declared))

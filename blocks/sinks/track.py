@@ -1,6 +1,5 @@
 """Finds the beam in every frame and compares it with the fields the camera put in the record."""
 
-import time
 from collections import deque
 
 import numpy as np
@@ -16,7 +15,6 @@ def centroid(image):
 
 
 def series(pipe):
-    delay = float(pipe.property("delay"))  # extra seconds per frame
     every = int(pipe.property("report"))  # frames between two reports in the terminal
     errors, frames, gaps, last = [], 0, 0, None
     path, truth = deque(maxlen=400), deque(maxlen=400)
@@ -37,7 +35,6 @@ def series(pipe):
         device.show(report, path, truth)
         if frames % every == 0:
             print(report, flush=True)
-        time.sleep(delay)
 
 
 device.serve(series, "Track")

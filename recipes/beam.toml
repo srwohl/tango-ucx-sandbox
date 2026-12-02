@@ -4,6 +4,7 @@
 [camera]
 block = "sources/camera"
 frames = 400      # in each series; the beam goes round once
+fps = 50          # frames per second, also in the live view
 
 [correct]
 block = "transforms/stage"
@@ -18,7 +19,7 @@ transform = "bin"
 [track]
 block = "sinks/track"
 upstream = "bin"
-delay = 0          # extra seconds per frame; 0.06 makes it slower than the camera
+delay_ms = 0       # extra time per frame; 60 makes it slower than the camera
 report = 100       # frames between two reports
 budget_mib = 2
 show = true        # its report goes to the terminal

@@ -4,7 +4,7 @@
 [source]
 block = "sources/pattern"
 frames = 120
-period = 0.01                  # seconds per frame
+fps = 100                      # frames per second, also in the live view
 lengths = "1,129,513,65539,262144"
 
 [check]

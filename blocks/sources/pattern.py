@@ -15,13 +15,14 @@ def pattern(frame, length):
 
 
 def series(pipe):
-    frames, period = int(pipe.property("frames")), float(pipe.property("period"))
+    frames = int(pipe.property("frames"))
     lengths = [int(n) for n in pipe.property("lengths").split(",")]
-    start = time.monotonic()
+    due = time.monotonic()
     for frame in range(frames):
         length = lengths[frame % len(lengths)]
         pipe.publish_bytes(pattern(frame, length), {"frame": frame, "length": length}, limit=max(lengths))
-        time.sleep(max(0, start + (frame + 1) * period - time.monotonic()))
+        due = max(due + 1 / pipe.setting("fps"), time.monotonic())
+        time.sleep(max(0, due - time.monotonic()))
 
 
-device.serve(series, "Pattern")
+device.serve(series, "Pattern", settings={"fps": (100, 1, 2000, "frames per second")})

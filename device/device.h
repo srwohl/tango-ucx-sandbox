@@ -11,6 +11,16 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <vector>
+
+// A number that can be changed while the device runs, from the live view or any Tango client: a
+// writable attribute of that name. A device property of that name sets its first value.
+struct Setting
+{
+    std::string name;
+    double value, low, high;
+    std::string description;
+};
 
 struct Pipe
 {
@@ -18,10 +28,11 @@ struct Pipe
     TangoUcx::Publisher &publisher;
     std::stop_token stop;
     std::uint64_t budget; // bytes of source slots, and of each receive ring
-    std::atomic<double> &delay_ms; // extra time per frame, the Tango attribute of that name
     int gpu; // the device property memory: -1 for host, N for cuda:N. Source slots and receive rings are there.
 
     std::string property(const std::string &name);
+    // The current value of a setting, such as delay_ms, the extra time per frame that every device has.
+    double setting(const std::string &name) const;
     // Starts a new series once `start_every` (a device property, 1 by default) every subscribers
     // have joined. Throws if they do not.
     void begin(const TangoUcx::Description &description);
@@ -38,5 +49,7 @@ std::span<const Pixel> pixels(const TangoUcx::Batch &batch);
 std::span<Pixel> pixels(TangoUcx::Slot &slot);
 void copy_fields(const TangoUcx::Batch &from, TangoUcx::Slot &to);
 
-// Runs a Tango server whose devices call series() again and again, once per series.
-int serve(int argc, char *argv[], const char *class_name, std::function<void(Pipe &)> series);
+// Runs a Tango server whose devices call series() again and again, once per series. Its devices have
+// the settings, after delay_ms.
+int serve(int argc, char *argv[], const char *class_name, std::function<void(Pipe &)> series,
+          std::vector<Setting> settings = {});

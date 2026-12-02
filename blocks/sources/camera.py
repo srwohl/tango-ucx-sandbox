@@ -6,7 +6,7 @@ import numpy as np
 
 import device
 
-SIZE, PERIOD = 512, 0.02
+SIZE = 512
 pixel = np.arange(SIZE)
 random = np.random.default_rng(1)
 background = 100 + pixel % 5 + random.integers(0, 8, (SIZE, SIZE))
@@ -22,12 +22,14 @@ def picture(x, y):
 
 def series(pipe):
     frames = int(pipe.property("frames"))
-    start = time.monotonic()
+    due = time.monotonic()
     for frame in range(frames):
         angle = 2 * np.pi * frame / frames
         x, y = SIZE / 2 + 60 * np.sin(angle), SIZE / 2 + 40 * np.cos(angle)
         pipe.publish(picture(x, y), {"frame": frame, "x": x, "y": y})
-        time.sleep(max(0, start + (frame + 1) * PERIOD - time.monotonic()))
+        # A camera that was held up does not catch up: it goes on at its rate from now.
+        due = max(due + 1 / pipe.setting("fps"), time.monotonic())
+        time.sleep(max(0, due - time.monotonic()))
 
 
-device.serve(series, "Camera")
+device.serve(series, "Camera", settings={"fps": (50, 1, 200, "frames per second")})

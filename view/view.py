@@ -23,7 +23,8 @@ from device.trace import SETUP, Trace
 
 PAGE = Path(__file__).with_name("view.html")
 BOXES = json.loads(Path(sys.argv[2]).read_text())
-DEVICES = [box["device"] for box in BOXES if box["device"]]
+DEVICES = [box["device"] for box in BOXES if box["device"]]  # with images
+CONTROLLED = [box["controls"] for box in BOXES if box.get("controls")]  # with settings
 
 lock = threading.Lock()
 browsers = []
@@ -95,19 +96,19 @@ def watch_devices(directory):
     proxies = {}
     while True:
         state = {"devices": {}, "shown": {}}
-        for device in DEVICES:
+        for device in dict.fromkeys(DEVICES + CONTROLLED):
             status = state["devices"][device] = {}
             try:
                 proxy = proxies.setdefault(device, None) or tango.DeviceProxy(device)
                 proxies[device] = proxy
-                status["instance"] = str(json.loads(proxy.UcxStream)["instance_id"])
                 names = {name.lower(): name for name in proxy.get_attribute_list()}
+                if "settings" in names:
+                    status["settings"] = json.loads(proxy.Settings)
+                status["instance"] = str(json.loads(proxy.UcxStream)["instance_id"])
                 if "ucxpublished" in names:
                     status["published"] = int(proxy.UcxPublished)
                 elif "ucx_health" in names:
                     status["published"] = json.loads(proxy.ucx_health).get("published")
-                if "delay_ms" in names:
-                    status["delay_ms"] = proxy.delay_ms
             except (tango.DevFailed, AttributeError, KeyError, ValueError) as error:
                 status["problem"] = str(error.args[0].desc if isinstance(error, tango.DevFailed) else error)[:120]
         for path in Path(directory).glob("*.json"):
@@ -149,14 +150,17 @@ class Handler(BaseHTTPRequestHandler):
                 browsers.remove(browser)
 
     def do_POST(self):
-        """Sets the delay of a device. The JSON type keeps other web sites from doing so."""
+        """Changes a setting of a device. The JSON type keeps other web sites from doing so."""
         try:
             if self.headers.get("Content-Type") != "application/json":
                 raise ValueError("not JSON")
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            if body["device"] not in DEVICES:
+            if body["device"] not in CONTROLLED:
                 raise ValueError("unknown device")
-            tango.DeviceProxy(body["device"]).delay_ms = float(body["delay_ms"])
+            proxy = tango.DeviceProxy(body["device"])
+            if body["name"] not in {s["name"] for s in json.loads(proxy.Settings)}:
+                raise ValueError("unknown setting")
+            proxy.write_attribute(body["name"], float(body["value"]))
             self.reply(b"{}", "application/json")
         except (tango.DevFailed, KeyError, TypeError, ValueError) as error:
             self.send_error(400, type(error).__name__)

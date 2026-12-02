@@ -38,7 +38,7 @@ everything.
 | Command | Effect |
 |---|---|
 | `pixi run demo` | Runs the pipeline of [recipes/beam.toml](recipes/beam.toml) |
-| `pixi run demo --set track.delay=0.06` | Makes the tracker slower than the camera |
+| `pixi run demo --set track.delay_ms=60` | Makes the tracker slower than the camera; also a slider in the live view |
 | `pixi run demo --cpp` | Runs the C++ stages instead of the Python ones |
 | `pixi run demo RECIPE` | Runs another recipe of [recipes/](recipes) |
 | `pixi run test` | Checks that no frame is lost, also with a slow tracker |
@@ -112,6 +112,19 @@ with CUDA IPC. `device.array_module(image)` gives NumPy or CuPy, so one block ru
 `blocks/transforms/stage.py` does in [recipes/beam-gpu.toml](recipes/beam-gpu.toml). A block may
 publish a NumPy or a CuPy array whatever its memory; the library copies where needed. Opaque frames
 too: compressed bytes can arrive in GPU memory and be published from it.
+
+**Settings.** A block declares the numbers that may change while it runs, and reads them again for
+each frame:
+
+```python
+device.serve(series, "Camera", settings={"fps": (50, 1, 200, "frames per second")})
+...
+time.sleep(1 / pipe.setting("fps"))
+```
+
+Each becomes a writable Tango attribute and a slider in the live view. A recipe key of the same name
+sets the first value. Every device also has `delay_ms`, extra time per frame: try it on a stage to see
+pressure travel back to the camera.
 
 **Opaque frames.** `pipe.publish_bytes(data, fields, limit)` publishes bytes of any length up to
 `limit`, such as a compressed image. A subscriber receives each as a byte array of its length.

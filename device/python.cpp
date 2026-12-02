@@ -173,8 +173,13 @@ class Subscription
     std::optional<TangoUcx::Subscription> subscription_;
 };
 
-int serve_python(std::vector<std::string> args, const std::string &class_name, py::function series)
+// settings: (name, first value, low, high, description) each.
+int serve_python(std::vector<std::string> args, const std::string &class_name, py::function series,
+                 std::vector<std::tuple<std::string, double, double, double, std::string>> settings)
 {
+    std::vector<Setting> declared;
+    for(auto &[name, value, low, high, description] : settings)
+        declared.push_back({name, value, low, high, description});
     std::vector<char *> argv;
     for(auto &a : args)
         argv.push_back(a.data());
@@ -191,7 +196,8 @@ int serve_python(std::vector<std::string> args, const std::string &class_name, p
                      }
                      if(!waiting.empty())
                          throw std::runtime_error(waiting);
-                 });
+                 },
+                 std::move(declared));
 }
 } // namespace
 
@@ -202,6 +208,7 @@ PYBIND11_MODULE(_device, module)
         .def_property_readonly("name", [](const Pipe &pipe) { return pipe.tango.get_name(); })
         .def_readonly("gpu", &Pipe::gpu)
         .def("gpu_slot", &gpu_slot, py::arg("bytes") = 0)
+        .def("setting", &Pipe::setting)
         .def("property", &Pipe::property, py::call_guard<py::gil_scoped_release>())
         .def("begin", &begin, py::call_guard<py::gil_scoped_release>())
         .def("publish", &publish)

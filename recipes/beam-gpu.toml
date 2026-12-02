@@ -5,6 +5,7 @@
 [camera]
 block = "sources/camera"
 frames = 400
+fps = 50
 
 [correct]
 block = "transforms/stage"
@@ -21,7 +22,7 @@ memory = "cuda:0"
 [track]
 block = "sinks/track"
 upstream = "bin"
-delay = 0
+delay_ms = 0       # extra time per frame; 60 makes it slower than the camera
 report = 100
 budget_mib = 2
 show = true
