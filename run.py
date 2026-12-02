@@ -1,6 +1,7 @@
 """Runs a pipeline from a recipe in recipes/. Ctrl-C stops everything."""
 
 import argparse
+import os
 import re
 import sys
 import tomllib
@@ -56,7 +57,7 @@ def fill(entries, logs):
 
 def program(block, cpp):
     """The server program of a block: its .py file, or with `cpp` its C++ build where there is one."""
-    built = HERE / "build" / Path(block).name
+    built = HERE / "build" / os.environ.get("PIXI_ENVIRONMENT_NAME", "default") / Path(block).name
     return built if cpp and built.exists() else HERE / "blocks" / f"{block}.py"
 
 

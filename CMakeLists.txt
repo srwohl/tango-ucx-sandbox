@@ -15,7 +15,8 @@ target_compile_options(device PUBLIC -fno-devirtualize)
 
 pybind11_add_module(_device device/python.cpp)
 target_link_libraries(_device PRIVATE device)
-set_target_properties(_device PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/device)
+# The device package finds it in the build of the active environment.
+set_target_properties(_device PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/python)
 
 add_executable(stage blocks/transforms/stage.cpp)
 target_link_libraries(stage PRIVATE device)

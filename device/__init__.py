@@ -10,7 +10,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import _device
+# The compiled part is in the build of the active Pixi environment.
+__path__.append(str(Path(__file__).parent.parent / "build" / os.environ.get("PIXI_ENVIRONMENT_NAME", "default") / "python"))
+from . import _device  # noqa: E402
 
 
 class Waiting(Exception):
