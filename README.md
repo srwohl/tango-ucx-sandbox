@@ -71,12 +71,12 @@ to 1 so that the acquisition waits for the pipeline.
 
 | File | Contents |
 |---|---|
-| [stage.py](stage.py) | The two processing stages. Start here. |
-| [camera.py](camera.py) | The simulated camera |
-| [track.py](track.py) | A subscriber that needs every frame |
-| [view.py](view.py), [view.html](view.html) | The live view. Its images come from `latest` subscriptions. |
+| [blocks/transforms/stage.py](blocks/transforms/stage.py) | The two processing stages. Start here. |
+| [blocks/sources/camera.py](blocks/sources/camera.py) | The simulated camera |
+| [blocks/sinks/track.py](blocks/sinks/track.py) | A subscriber that needs every frame |
+| [view/](view) | The live view. Its images come from `latest` subscriptions. |
 | [run.py](run.py) | The launcher and the list of devices |
-| [cpp/stage.cpp](cpp/stage.cpp) | The same stages in C++ |
+| [blocks/transforms/stage.cpp](blocks/transforms/stage.cpp) | The same stages in C++ |
 | [device/](device) | The library behind `pipe`. Reading it is not necessary. |
 
 A device is one function. It runs once per series of frames.
@@ -106,11 +106,11 @@ tracker uses them to detect lost frames and to measure its error.
 
 ## Change
 
-To change the processing, edit `correct` or `bin` in `stage.py` and run `pixi run demo` again. A
+To change the processing, edit `correct` or `bin` in `blocks/transforms/stage.py` and run `pixi run demo` again. A
 mistake stops the pipeline and prints the Python error.
 
-To add a stage, write its function in `stage.py`, add it to `TRANSFORMS`, and add a line to
+To add a stage, write its function in `blocks/transforms/stage.py`, add it to `TRANSFORMS`, and add a line to
 `PIPELINE` in `run.py`.
 
 To use larger images, pass a larger `--budget`. NumPy limits the
-frame rate. `cpp/stage.cpp` is the next step when it is too slow.
+frame rate. `blocks/transforms/stage.cpp` is the next step when it is too slow.

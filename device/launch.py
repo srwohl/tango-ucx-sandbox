@@ -111,7 +111,7 @@ class Launcher:
         """Starts the live view of all boxes so far."""
         boxes = self.logs / "boxes.json"
         boxes.write_text(json.dumps(self.boxes))
-        view = Path(__file__).parent.parent / "view.py"
+        view = Path(__file__).parent.parent / "view" / "view.py"
         self.program("view", [sys.executable, view, str(port), boxes])
         print(f"open http://127.0.0.1:{port}", flush=True)
 

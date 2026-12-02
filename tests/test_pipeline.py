@@ -21,7 +21,7 @@ def pipeline():
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        process = subprocess.Popen([sys.executable, HERE / "run.py", "--port", str(port), *options],
+        process = subprocess.Popen([sys.executable, HERE.parent / "run.py", "--port", str(port), *options],
                                    stdout=subprocess.PIPE, text=True)
         started.append(process)
         return process, port

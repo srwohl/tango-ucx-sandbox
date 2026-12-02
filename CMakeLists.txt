@@ -17,5 +17,5 @@ pybind11_add_module(_device device/python.cpp)
 target_link_libraries(_device PRIVATE device)
 set_target_properties(_device PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/device)
 
-add_executable(stage cpp/stage.cpp)
+add_executable(stage blocks/transforms/stage.cpp)
 target_link_libraries(stage PRIVATE device)

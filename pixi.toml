@@ -41,8 +41,12 @@ test-ptycho = { cmd = "python -m pytest -q ptycho/test_ptycho.py", depends-on = 
 [environments]
 ptycho = ["ptycho"]
 
+[activation.env]
+# Blocks run as scripts and import the device library from the project root.
+PYTHONPATH = "$PIXI_PROJECT_ROOT"
+
 [tasks]
 configure = "cmake -GNinja -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo"
 build = { cmd = "cmake --build build", depends-on = ["configure"] }
 demo = { cmd = "python run.py", depends-on = ["build"] }
-test = { cmd = "python -m pytest -q test_pipeline.py", depends-on = ["build"] }
+test = { cmd = "python -m pytest -q tests", depends-on = ["build"] }
