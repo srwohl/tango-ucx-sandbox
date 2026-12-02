@@ -6,7 +6,7 @@ It is meant to be read, run and copied. The same few lines serve three cases.
 | Case | Source | Command |
 |---|---|---|
 | Beam tracking | a simulated camera | `pixi run demo` |
-| Beam tracking | a Basler camera under LimaCCDs | `pixi run demo --camera DEVICE` |
+| Beam tracking | a Basler camera under LimaCCDs | `pixi run demo --set camera.device=DEVICE` |
 | [Live ptychography](ptycho) | an EIGER detector over Stream V2 | `pixi run -e ptycho ptycho` |
 
 ```mermaid
@@ -32,9 +32,10 @@ everything.
 
 | Command | Effect |
 |---|---|
-| `pixi run demo` | Runs the pipeline |
-| `pixi run demo --slow 0.06` | Makes the tracker slower than the camera |
+| `pixi run demo` | Runs the pipeline of [recipes/beam.toml](recipes/beam.toml) |
+| `pixi run demo --set track.delay=0.06` | Makes the tracker slower than the camera |
 | `pixi run demo --cpp` | Runs the C++ stages instead of the Python ones |
+| `pixi run demo RECIPE` | Runs another recipe of [recipes/](recipes) |
 | `pixi run test` | Checks that no frame is lost, also with a slow tracker |
 
 ## Watch
@@ -59,11 +60,11 @@ trace is on the other side.
 ## Use a real camera
 
 ```sh
-TANGO_HOST=beamline:10000 pixi run demo --camera my/basler/camera --budget 64
+TANGO_HOST=beamline:10000 pixi run demo --set camera.device=my/basler/camera --budget 64
 ```
 
 The camera must publish 16-bit images through tango-ucx. The pipeline registers its own devices
-under `demo/stage` in that Tango database and removes them when it stops. It does not touch the
+under `demo/beam` in that Tango database and removes them when it stops. It does not touch the
 camera. Start the pipeline first and the acquisition second. For LimaCCDs, set `ucx_start_every`
 to 1 so that the acquisition waits for the pipeline.
 
@@ -75,7 +76,8 @@ to 1 so that the acquisition waits for the pipeline.
 | [blocks/sources/camera.py](blocks/sources/camera.py) | The simulated camera |
 | [blocks/sinks/track.py](blocks/sinks/track.py) | A device that subscribes to every frame and publishes nothing |
 | [view/](view) | The live view. Its images come from `latest` subscriptions. |
-| [run.py](run.py) | The launcher and the list of devices |
+| [recipes/beam.toml](recipes/beam.toml) | The list of devices and their settings |
+| [run.py](run.py) | Runs a recipe |
 | [blocks/transforms/stage.cpp](blocks/transforms/stage.cpp) | The same stages in C++ |
 | [device/](device) | The library behind `pipe`. Reading it is not necessary. |
 
@@ -109,8 +111,9 @@ tracker uses them to detect lost frames and to measure its error.
 To change the processing, edit `correct` or `bin` in `blocks/transforms/stage.py` and run `pixi run demo` again. A
 mistake stops the pipeline and prints the Python error.
 
-To add a stage, write its function in `blocks/transforms/stage.py`, add it to `TRANSFORMS`, and add a line to
-`PIPELINE` in `run.py`.
+To add a stage, write its function in `blocks/transforms/stage.py`, add it to `TRANSFORMS`, and add a
+section to [recipes/beam.toml](recipes/beam.toml). Every key of a section other than `block`, `device`, `show`
+and `publishes` becomes a Tango property of the device. `--set SECTION.KEY=VALUE` changes one for a run.
 
 To use larger images, pass a larger `--budget`. NumPy limits the
 frame rate. `blocks/transforms/stage.cpp` is the next step when it is too slow.

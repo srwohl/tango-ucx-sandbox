@@ -1,0 +1,23 @@
+# A simulated camera, two processing stages and a tracker that checks every frame.
+# Each section is one device. `upstream` names the section it subscribes to.
+
+[camera]
+block = "sources/camera"
+
+[correct]
+block = "transforms/stage"
+upstream = "camera"
+transform = "correct"
+
+[bin]
+block = "transforms/stage"
+upstream = "correct"
+transform = "bin"
+
+[track]
+block = "sinks/track"
+upstream = "bin"
+delay = 0          # extra seconds per frame; 0.06 makes it slower than the camera
+budget_mib = 2
+show = true        # its report goes to the terminal
+publishes = false

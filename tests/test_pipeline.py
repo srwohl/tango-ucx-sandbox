@@ -61,10 +61,10 @@ def test_every_frame_arrives_in_every_series(pipeline, options):
 
 
 def test_a_slow_tracker_slows_the_camera_and_loses_nothing(pipeline):
-    process, _ = pipeline("--slow", "0.06")
+    process, _ = pipeline("--set", "track.delay=0.06")
     tango_host = re.match(r"TANGO_HOST=(\S+)", process.stdout.readline())[1]
     found = reports(process, 2)
     assert all(gaps == 0 and error < 0.1 for _, gaps, error in found)
     # Unhindered, the camera would have finished its 400 frames by now.
-    camera = tango.DeviceProxy(f"tango://{tango_host}/demo/camera/1")
+    camera = tango.DeviceProxy(f"tango://{tango_host}/demo/beam/camera")
     assert 200 <= camera.UcxPublished < 400
