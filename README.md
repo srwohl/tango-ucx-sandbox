@@ -1,0 +1,116 @@
+# tango-ucx pipeline
+
+A small, complete image pipeline that uses [tango-ucx](https://github.com/srwohl/tango-ucx).
+It is meant to be read, run and copied. The same few lines serve three cases.
+
+| Case | Source | Command |
+|---|---|---|
+| Beam tracking | a simulated camera | `pixi run demo` |
+| Beam tracking | a Basler camera under LimaCCDs | `pixi run demo --camera DEVICE` |
+| [Live ptychography](ptycho) | an EIGER detector over Stream V2 | `pixi run -e ptycho ptycho` |
+
+```mermaid
+flowchart LR
+    camera -->|every| correct -->|every| bin -->|every| track
+    camera & correct & bin -.->|latest| view
+```
+
+Each box is a separate Python program. `camera`, `correct` and `bin` are Tango devices that
+publish images. `track` and `view` only subscribe.
+
+## Run
+
+Linux x86-64 and [Pixi](https://pixi.sh) 0.83 or later are required.
+
+```sh
+pixi run demo
+```
+
+The first run installs the dependencies and builds a small C++ library. Open
+<http://127.0.0.1:8765> for the live view. The terminal shows the tracker's report. Ctrl-C stops
+everything.
+
+| Command | Effect |
+|---|---|
+| `pixi run demo` | Runs the pipeline |
+| `pixi run demo --slow 0.06` | Makes the tracker slower than the camera |
+| `pixi run demo --cpp` | Runs the C++ stages instead of the Python ones |
+| `pixi run test` | Checks that no frame is lost, also with a slow tracker |
+
+## Watch
+
+The live view shows every device with its newest image, its source slots and its receive ring.
+Frames fly from the slots of one device to the ring of the next, and Credit returns. Both come from
+the event trace of tango-ucx. A red border marks a device that waits for a subscriber.
+
+Raise the **bin delay** above 20 ms. The receive ring of `bin` fills, then the ring of `correct`, and
+then the camera waits. No frame is lost. The browser may be opened at any time and never slows the
+pipeline.
+
+A program shows a text and a path in its own box with one call.
+
+```python
+device.show("120 frames, 0 gaps", points=path)
+```
+
+A camera that runs elsewhere shows its image and frame count. Its slots are not visible, because its
+trace is on the other side.
+
+## Use a real camera
+
+```sh
+TANGO_HOST=beamline:10000 pixi run demo --camera my/basler/camera --budget 64
+```
+
+The camera must publish 16-bit images through tango-ucx. The pipeline registers its own devices
+under `demo/stage` in that Tango database and removes them when it stops. It does not touch the
+camera. Start the pipeline first and the acquisition second. For LimaCCDs, set `ucx_start_every`
+to 1 so that the acquisition waits for the pipeline.
+
+## Read
+
+| File | Contents |
+|---|---|
+| [stage.py](stage.py) | The two processing stages. Start here. |
+| [camera.py](camera.py) | The simulated camera |
+| [track.py](track.py) | A subscriber that needs every frame |
+| [view.py](view.py), [view.html](view.html) | The live view. Its images come from `latest` subscriptions. |
+| [run.py](run.py) | The launcher and the list of devices |
+| [cpp/stage.cpp](cpp/stage.cpp) | The same stages in C++ |
+| [device/](device) | The library behind `pipe`. Reading it is not necessary. |
+
+A device is one function. It runs once per series of frames.
+
+```python
+def series(pipe):
+    for image, fields in pipe.frames("demo/camera/1"):
+        pipe.publish(image * 2, fields)
+
+device.serve(series, "Stage")
+```
+
+`image` is a NumPy array. `fields` is a dictionary of numbers that travel with the image, such as
+the frame number. A stage may add its own fields.
+
+## Ideas in the code
+
+**Delivery.** `every` gives a subscriber all frames in order. `latest` gives it the newest frame
+and skips the rest.
+
+**Pressure.** An `every` subscriber that falls behind fills its receive ring. `publish` in the
+device before it then waits, and so on up to the camera. No frame is lost. The live view shows
+it happen.
+
+**Fields.** The camera attaches the frame number and the true beam position to each image. The
+tracker uses them to detect lost frames and to measure its error.
+
+## Change
+
+To change the processing, edit `correct` or `bin` in `stage.py` and run `pixi run demo` again. A
+mistake stops the pipeline and prints the Python error.
+
+To add a stage, write its function in `stage.py`, add it to `TRANSFORMS`, and add a line to
+`PIPELINE` in `run.py`.
+
+To use larger images, pass a larger `--budget`. NumPy limits the
+frame rate. `cpp/stage.cpp` is the next step when it is too slow.

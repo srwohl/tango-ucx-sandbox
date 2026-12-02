@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.18)
+project(tango-ucx-pipeline LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+find_package(tango-ucx CONFIG REQUIRED)
+set(PYBIND11_FINDPYTHON ON)
+find_package(pybind11 CONFIG REQUIRED)
+
+add_library(device STATIC device/device.cpp)
+target_include_directories(device PUBLIC .)
+target_link_libraries(device PUBLIC tango-ucx::ucx)
+# GCC 16's devirtualizer emits a vtable that references unexported cppTango symbols.
+target_compile_options(device PUBLIC -fno-devirtualize)
+
+pybind11_add_module(_device device/python.cpp)
+target_link_libraries(_device PRIVATE device)
+set_target_properties(_device PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/device)
+
+add_executable(stage cpp/stage.cpp)
+target_link_libraries(stage PRIVATE device)
