@@ -150,13 +150,16 @@ class Solver:
         """Normalized squared amplitude residual over the selected diffraction frames."""
         if frames is None:
             frames = self.frames
-        difference = total = 0.0
+        # Sums stay on the GPU until the end. A mask index or a float() per frame waits for the GPU each
+        # time, which took seconds for a scan, while the next scan's frames piled up.
+        difference = total = xp.zeros((), xp.float64)
         for frame in frames:
             row, column = frame.corner
             wave = self.probe * self.object[row:row + self.size, column:column + self.size]
             model = abs(xp.fft.fft2(wave)) / self.size
-            difference += float(((model - frame.amplitude)[frame.valid] ** 2).sum())
-            total += float((frame.amplitude[frame.valid] ** 2).sum())
+            difference = difference + (xp.where(frame.valid, model - frame.amplitude, 0) ** 2).sum(dtype=xp.float64)
+            total = total + (xp.where(frame.valid, frame.amplitude, 0) ** 2).sum(dtype=xp.float64)
+        difference, total = float(difference), float(total)
         return difference / total if total else float("inf")
 
     def picture(self):

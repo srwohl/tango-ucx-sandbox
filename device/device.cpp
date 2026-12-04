@@ -138,9 +138,11 @@ class TangoDevice : public TANGO_BASE_CLASS
         };
         while(!stop.stop_requested())
         {
+            bool completed = false;
             try
             {
                 server_series(pipe);
+                completed = !stop.stop_requested();
                 last.clear();
             }
             catch(const Tango::DevFailed &e)
@@ -151,8 +153,10 @@ class TangoDevice : public TANGO_BASE_CLASS
             {
                 waiting(e.what());
             }
-            publisher->finish();
-            std::this_thread::sleep_for(100ms);
+            // Its followers' sessions end with this: whether the series ran to its end.
+            publisher->finish(completed ? TangoUcx::Outcome::End : TangoUcx::Outcome::Cancelled);
+            if(!completed) // tried again after a pause; a completed series is followed by the next at once
+                std::this_thread::sleep_for(100ms);
         }
     }
 
@@ -308,6 +312,29 @@ std::optional<TangoUcx::Batch> Pipe::read(TangoUcx::Subscription &subscription)
             return batch;
         if(subscription.outcome())
             return {};
+    }
+    return {};
+}
+
+std::optional<TangoUcx::Run> Pipe::next_run(const std::string &upstream, const TangoUcx::FollowerOptions &options,
+                                            std::chrono::steady_clock::time_point deadline)
+{
+    auto follower = followers.map.find(upstream);
+    if(follower == followers.map.end())
+    {
+        Tango::DeviceProxy proxy(upstream);
+        follower = followers.map.try_emplace(upstream, proxy, options).first;
+    }
+    while(!stop.stop_requested())
+    {
+        auto run = follower->second.next(std::min(deadline, std::chrono::steady_clock::now() + 100ms));
+        if(run && run->subscription())
+            return run;
+        if(run)
+            std::cerr << tango.get_name() << ": missed series " << run->instance_number() << " of " << upstream
+                      << ": " << run->missed() << std::endl;
+        else if(std::chrono::steady_clock::now() >= deadline)
+            break;
     }
     return {};
 }

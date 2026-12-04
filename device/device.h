@@ -5,8 +5,10 @@
 #include <tango/tango.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <stop_token>
@@ -20,6 +22,16 @@ struct Setting
     std::string name;
     double value, low, high;
     std::string description;
+};
+
+// The followers of a pipe's upstream devices, by name, with the options of the first call. Not
+// copyable, which std::map does not admit: pybind11 would otherwise try to copy a Pipe.
+struct Followers
+{
+    Followers() = default;
+    Followers(const Followers &) = delete;
+    Followers &operator=(const Followers &) = delete;
+    std::map<std::string, TangoUcx::Follower> map;
 };
 
 struct Pipe
@@ -42,6 +54,12 @@ struct Pipe
     std::optional<TangoUcx::Slot> slot(std::size_t bytes);
     // Waits for the next batch. Empty at the end of the series or when the device is stopping.
     std::optional<TangoUcx::Batch> read(TangoUcx::Subscription &subscription);
+    // The next series of `upstream` that this device joined. A follower joins each one as it begins,
+    // while this device may still work on the last, so the upstream device need not wait for it. A
+    // series it could not join is logged and skipped. Empty at the deadline or when stopping.
+    std::optional<TangoUcx::Run> next_run(const std::string &upstream, const TangoUcx::FollowerOptions &options,
+                                          std::chrono::steady_clock::time_point deadline);
+    Followers followers;
 };
 
 using Pixel = std::uint16_t;

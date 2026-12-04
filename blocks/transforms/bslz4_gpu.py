@@ -5,7 +5,7 @@ the block size in bytes (4 bytes), both big-endian; then each block as a 4-byte 
 LZ4 data. A block holds `block` elements, bit-transposed. The last block holds what remains, rounded down
 to a multiple of 8 elements, and the last few elements follow uncompressed.
 
-Three kernels: one thread finds the blocks, one thread per block decodes its LZ4, and one thread per
+Three kernels: one thread finds the blocks, one warp per block decodes its LZ4, and one thread per
 element puts its bits back together.
 """
 
@@ -31,13 +31,16 @@ extern "C" __global__ void find_blocks(const u8 *data, int blocks, u64 *starts, 
     *rest = at;
 }
 
-// One thread per block. LZ4 is sequential within a block; a match may overlap its own output.
+// One warp per block. LZ4 is a chain of sequences, each some literal bytes and then a match, a copy of
+// earlier output. Every lane reads the same sequence headers, so they agree on each length without
+// exchanging anything, and the lanes share each copy. A match may overlap its own output: with offset d,
+// byte i of the match is byte i % d of what precedes it, which is already written.
 extern "C" __global__ void lz4(const u8 *data, const u64 *starts, const unsigned *lengths, int blocks,
                                u64 block_bytes, u8 *out)
 {
-    int b = blockIdx.x * blockDim.x + threadIdx.x;
+    int b = (blockIdx.x * blockDim.x + threadIdx.x) / 32, lane = threadIdx.x % 32;
     if(b >= blocks)
-        return;
+        return; // the whole warp
     const u8 *in = data + starts[b], *end = in + lengths[b];
     u8 *op = out + b * block_bytes;
     while(in < end)
@@ -49,8 +52,10 @@ extern "C" __global__ void lz4(const u8 *data, const u64 *starts, const unsigned
             unsigned more;
             do { more = *in++; literals += more; } while(more == 255);
         }
-        for(unsigned i = 0; i < literals; ++i)
-            *op++ = *in++;
+        for(unsigned i = lane; i < literals; i += 32)
+            op[i] = in[i];
+        in += literals;
+        op += literals;
         if(in >= end)
             break;
         unsigned offset = in[0] | (in[1] << 8);
@@ -62,10 +67,12 @@ extern "C" __global__ void lz4(const u8 *data, const u64 *starts, const unsigned
             do { more = *in++; length += more; } while(more == 255);
         }
         length += 4;
+        __syncwarp(); // what the other lanes wrote is visible before the match reads it
         const u8 *match = op - offset;
-        for(unsigned i = 0; i < length; ++i)
-            op[i] = match[i];
+        for(unsigned i = lane; i < length; i += 32)
+            op[i] = match[i % offset];
         op += length;
+        __syncwarp();
     }
 }
 
@@ -115,8 +122,8 @@ def decode(data, shape, dtype):
     rest = cupy.empty(1, cupy.uint64)
     find_blocks((1,), (1,), (data, cupy.int32(blocks), starts, lengths, rest))
     shuffled = cupy.empty(blocks * block * size, cupy.uint8)
-    lz4(((blocks + 63) // 64,), (64,), (data, starts, lengths, cupy.int32(blocks), cupy.uint64(block * size),
-                                        shuffled))
+    lz4(((blocks + 3) // 4,), (128,), (data, starts, lengths, cupy.int32(blocks), cupy.uint64(block * size),
+                                       shuffled))  # four warps, so four blocks, to a thread block
     out = cupy.empty(elements * size, cupy.uint8)
     unshuffle(((compressed + 255) // 256,), (256,), (shuffled, cupy.uint64(compressed), cupy.uint64(block),
                                                      cupy.int32(size), cupy.uint64(last_block), out))

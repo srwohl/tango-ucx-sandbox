@@ -114,9 +114,12 @@ def main():
                 continue
             properties.setdefault("budget_mib", args.budget)
             properties.setdefault("start_every", subscribers(entries, names, section))
+            group = None if len(names[section]) == 1 else {
+                "name": section, "count": len(names[section]),
+                "delivery": entry.get("delivery", "every"), "range": entry.get("range", 1)}
             for device in names[section]:
                 launch.device(program(entry["block"], args.cpp), device, show=entry.get("show", False),
-                              publishes=entry.get("publishes", True), **properties)
+                              publishes=entry.get("publishes", True), group=group, **properties)
         launch.view(args.port)
         launch.wait()
 

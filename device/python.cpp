@@ -90,31 +90,59 @@ bool publish_bytes(Pipe &pipe, py::buffer data, const std::string &fields)
     return true;
 }
 
+// One series of an upstream device, joined by the pipe's follower of that device.
 class Subscription
 {
   public:
-    // delivery: every, latest, or pull with `range` frames at each turn.
-    // gpu: -1 receives into host memory, N into the memory of GPU N.
-    Subscription(const std::string &upstream, std::uint64_t budget, const std::string &delivery, std::uint32_t range,
-                 int gpu)
+    // delivery: every, latest, or pull with `range` frames at each turn. The pipe's gpu: -1 receives
+    // into host memory, N into the memory of GPU N. Throws when no series is joined within `timeout`.
+    Subscription(Pipe &pipe, const std::string &upstream, const std::string &delivery, std::uint32_t range,
+                 double timeout)
     try
     {
-        Tango::DeviceProxy proxy(upstream);
-        TangoUcx::SubscriptionOptions options;
-        options.budget = budget;
-        options.gpu = gpu;
+        TangoUcx::FollowerOptions options;
         if(delivery == "every")
-            subscription_.emplace(TangoUcx::every(proxy, options));
+            options.delivery = TangoUcx::FollowerOptions::Delivery::Every;
         else if(delivery == "latest")
-            subscription_.emplace(TangoUcx::latest(proxy, options));
+            options.delivery = TangoUcx::FollowerOptions::Delivery::Latest;
         else if(delivery == "pull")
-            subscription_.emplace(TangoUcx::pull(proxy, range, options));
+            options.delivery = TangoUcx::FollowerOptions::Delivery::Pull, options.range = range;
         else
             throw std::invalid_argument("delivery is every, latest or pull, not " + delivery);
+        options.subscription.budget = pipe.budget;
+        options.subscription.gpu = pipe.gpu;
+        options.subscription.label = pipe.tango.get_name();
+        run_ = pipe.next_run(upstream, options, deadline(timeout));
+        if(!run_)
+            throw std::runtime_error("no new series of " + upstream);
+        subscription_ = run_->subscription();
+        number_ = run_->instance_number();
     }
     catch(const Tango::DevFailed &e)
     {
         throw std::runtime_error(e.errors[0].desc.in());
+    }
+    static std::chrono::steady_clock::time_point deadline(double timeout)
+    {
+        return std::chrono::steady_clock::now() + std::chrono::microseconds(std::int64_t(timeout * 1e6));
+    }
+    // Once the last frame has been read: "end" when this session received every frame and the upstream
+    // device ended the series after its last; "cancelled" when the device stopped early; "failed".
+    // None before.
+    py::object outcome() const
+    {
+        if(!subscription_)
+            throw std::logic_error("the subscription is closed");
+        auto outcome = subscription_->outcome();
+        if(!outcome)
+            return py::none();
+        return py::str(*outcome == TangoUcx::Outcome::End         ? "end"
+                       : *outcome == TangoUcx::Outcome::Cancelled ? "cancelled"
+                                                                  : "failed");
+    }
+    std::uint64_t number() const
+    {
+        return number_;
     }
     // The dtype and shape of the images, and the size and dtype of the fields.
     py::tuple description() const
@@ -161,16 +189,23 @@ class Subscription
     }
     bool ended() const
     {
-        return subscription_->outcome().has_value();
+        return !subscription_ || subscription_->outcome().has_value();
     }
+    // Also lets the follower join another series: it holds a few at a time.
     void close()
     {
+        if(!run_)
+            return;
         py::gil_scoped_release release;
         subscription_->close(std::chrono::steady_clock::now() + std::chrono::seconds(2));
+        subscription_ = nullptr;
+        run_.reset();
     }
 
   private:
-    std::optional<TangoUcx::Subscription> subscription_;
+    std::optional<TangoUcx::Run> run_;
+    TangoUcx::Subscription *subscription_ = nullptr;
+    std::uint64_t number_ = 0;
 };
 
 // settings: (name, first value, low, high, description) each.
@@ -215,9 +250,11 @@ PYBIND11_MODULE(_device, module)
         .def("publish_bytes", &publish_bytes)
         .def("stopping", [](const Pipe &pipe) { return pipe.stop.stop_requested(); });
     py::class_<Subscription>(module, "Subscription")
-        .def(py::init<const std::string &, std::uint64_t, const std::string &, std::uint32_t, int>(),
+        .def(py::init<Pipe &, const std::string &, const std::string &, std::uint32_t, double>(),
              py::call_guard<py::gil_scoped_release>())
         .def("description", &Subscription::description)
+        .def("outcome", &Subscription::outcome)
+        .def_property_readonly("number", &Subscription::number)
         .def("read", &Subscription::read)
         .def("ended", &Subscription::ended)
         .def("close", &Subscription::close);

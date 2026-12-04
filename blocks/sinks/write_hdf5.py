@@ -20,7 +20,7 @@ def series(pipe):
     directory, prefix = Path(pipe.property("directory")), pipe.property("prefix")
     directory.mkdir(parents=True, exist_ok=True)
     me = pipe.name.split("/")[-1]
-    file = None
+    file, turns, first, last = None, 0, None, None  # as a puller: its turns, and the frames of the last one
     try:
         for data, fields in pipe.frames(pipe.property("upstream")):
             if file is None:
@@ -37,7 +37,11 @@ def series(pipe):
             frames.resize(row + 1, axis=0)
             images.id.write_direct_chunk((row, 0, 0), data.tobytes())
             frames[row] = int(fields["frame"])
-            device.show(f"{row + 1} images in {Path(file.filename).name}")
+            index = int(fields["index"])
+            if last is None or index != last + 1:
+                turns, first = turns + 1, index
+            last = index
+            device.show(f"{row + 1} images in {Path(file.filename).name}, {turns} turns, last {first}-{last}")
     finally:
         if file is not None:
             print(f"write_hdf5: {len(file['entry/data/frame'])} images in {file.filename}", flush=True)

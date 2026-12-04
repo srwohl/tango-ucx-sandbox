@@ -26,13 +26,30 @@
 <script>
 'use strict';
 const BOXES = BOXES_JSON;
-const W = 1400, GAP = 56, H = 560, WIDTH = Math.min(420, (W - 40 - GAP * (BOXES.length - 1)) / BOXES.length);
-const SIDE = Math.min(256, WIDTH - 32);
+// A column for each box, except the instances of one recipe section, such as pullers: they share a column,
+// one above the other, each in its own colour.
+const COLUMNS = [];
+for (const box of BOXES) {
+  const last = COLUMNS.at(-1);
+  if (box.group && last?.[0].group?.name === box.group.name) last.push(box); else COLUMNS.push([box]);
+}
+const W = 1400, GAP = 56, H = 560, TOP = 12, WIDTH = Math.min(420, (W - 40 - GAP * (COLUMNS.length - 1)) / COLUMNS.length);
+const SIDE = Math.min(256, WIDTH - 32), PULLER = ['#2f6fdb', '#e07b24', '#2a9d62', '#8e44ad', '#16a5a5', '#b8860b', '#d6457a', '#5d6d7e'];
 const $ = id => document.getElementById(id), ctx = $('canvas').getContext('2d');
 const pubs = {}, sessions = {}, pictures = {}, sent = new Map();
 let state = { devices: {}, shown: {} }, flying = [], pending = [];
 
-BOXES.forEach((box, i) => Object.assign(box, { x: (W - BOXES.length * WIDTH - (BOXES.length - 1) * GAP) / 2 + i * (WIDTH + GAP), slots: [], ring: [], viewer: [] }));
+COLUMNS.forEach((column, i) => {
+  const x = (W - COLUMNS.length * WIDTH - (COLUMNS.length - 1) * GAP) / 2 + i * (WIDTH + GAP);
+  const top = column.length > 1 ? TOP + 24 : TOP, h = (H - TOP - top - 10 * (column.length - 1)) / column.length;
+  column.forEach((box, j) => {
+    // A stacked box shows its image only where there is room for it.
+    const side = column.length === 1 ? SIDE : h - 170 >= 60 && box.device ? Math.min(SIDE, h - 170) : 0;
+    Object.assign(box, { x, y: top + j * (h + 10), h, side, color: column.length > 1 ? PULLER[j % PULLER.length] : null,
+      slots: [], rings: {}, viewer: [] });
+    box.anchor = side ? box.y + 52 + side / 2 : box.y + h / 2;  // where arrows meet it
+  });
+});
 const boxOf = pid => BOXES.find(b => b.pid === pid);
 const ofDevice = name => BOXES.find(b => b.device === name);
 const session = k => sessions[k] ||= { k, ring: [], batches: {}, sent: 0, credited: 0, skipped: 0 };
@@ -77,8 +94,8 @@ function rect(x, y, w, h, fill, stroke, r = 3, width = 1) {
 function text(s, x, y, { size = 12, color = '#182638', weight = 400, align = 'left', max } = {}) {
   ctx.font = `${weight} ${size}px Inter, system-ui, sans-serif`; ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(s, x, y, max);
 }
-function cellsAt(list, x, y, width, positions, size = 14) {
-  while (size > 4 && Math.ceil(list.length / Math.floor((width + 3) / (size + 3))) * (size + 3) > 70) size--;
+function cellsAt(list, x, y, width, positions, size = 14, most = 70) {
+  while (size > 4 && Math.ceil(list.length / Math.floor((width + 3) / (size + 3))) * (size + 3) > most) size--;
   const perRow = Math.max(1, Math.floor((width + 3) / (size + 3)));
   positions.length = 0;
   list.forEach((c, i) => {
@@ -88,50 +105,89 @@ function cellsAt(list, x, y, width, positions, size = 14) {
   });
   return y + Math.ceil(list.length / perRow) * (size + 3);
 }
-function plot(box, shown, x, y) {
-  rect(x, y, SIDE, SIDE, '#fff', '#d5dde7');
+function plot(shown, x, y, side) {
+  rect(x, y, side, side, '#fff', '#d5dde7');
   const all = [...shown.points, ...shown.truth], xs = all.map(p => p[0]), ys = all.map(p => p[1]);
   const mid = v => (Math.min(...v) + Math.max(...v)) / 2, range = v => Math.max(...v) - Math.min(...v);
   const span = 1.25 * Math.max(4, range(xs), range(ys)), cx = mid(xs), cy = mid(ys);
-  const at = p => [x + SIDE / 2 + (p[0] - cx) / span * SIDE, y + SIDE / 2 + (p[1] - cy) / span * SIDE];
+  const at = p => [x + side / 2 + (p[0] - cx) / span * side, y + side / 2 + (p[1] - cy) / span * side];
+  if (shown.dots) {
+    // Light at the first point, dark at the last: the order of a scan, which a line would hide in zig-zags.
+    // Over the whole scan, drawn faint, when there is one; then the last point is the newest.
+    const n = shown.points.length, r = Math.max(1, Math.min(3, 0.35 * side / 1.25 / Math.sqrt(Math.max(n, shown.truth.length))));
+    ctx.fillStyle = '#e3e8ee';
+    shown.truth.forEach(p => { const [px, py] = at(p); ctx.fillRect(px - r, py - r, 2 * r, 2 * r); });
+    shown.points.forEach((p, i) => { const [px, py] = at(p); ctx.fillStyle = `hsl(215 60% ${82 - 55 * i / Math.max(1, n - 1)}%)`; ctx.fillRect(px - r, py - r, 2 * r, 2 * r); });
+    if (shown.truth.length && n) {
+      ctx.beginPath(); ctx.arc(...at(shown.points.at(-1)), r + 3, 0, 7); ctx.fillStyle = '#e67e22'; ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    return;
+  }
   for (const [path, color] of [[shown.truth, '#f0a35e'], [shown.points, '#234f8c']]) {
     ctx.beginPath(); path.forEach(p => ctx.lineTo(...at(p))); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
   }
   ctx.beginPath(); ctx.arc(...at(shown.points.at(-1)), 4, 0, 7); ctx.fillStyle = '#234f8c'; ctx.fill();
   text('measured', x + 8, y + 18, { color: '#234f8c', weight: 700 });
-  if (shown.truth.length) text('true', x + SIDE - 8, y + 18, { color: '#9b5716', weight: 700, align: 'right' });
+  if (shown.truth.length) text('true', x + side - 8, y + 18, { color: '#9b5716', weight: 700, align: 'right' });
 }
 function drawBox(box) {
   const pub = Object.values(pubs).find(p => box.pid && p.pid === box.pid), device = state.devices[box.device] || {};
-  const shown = state.shown[box.pid], pressed = pub && pub.waitsFor !== '0', x = box.x + 16, inner = WIDTH - 32;
-  rect(box.x, 12, WIDTH, H - 24, '#fbfcfe', pressed ? '#c0392b' : '#c9d3de', 10, pressed ? 3 : 1);
-  text(box.title, x, 38, { size: 17, weight: 700 });
+  const shown = state.shown[box.pid], pressed = pub && pub.waitsFor !== '0', x = box.x + 16, inner = WIDTH - 32, top = box.y, side = box.side;
+  rect(box.x, top, WIDTH, box.h, '#fbfcfe', pressed ? '#c0392b' : box.color || '#c9d3de', 10, pressed ? 3 : box.color ? 2 : 1);
+  ctx.save(); ctx.beginPath(); ctx.roundRect(box.x, top, WIDTH, box.h, 10); ctx.clip();  // a stacked box is short: nothing spills out
+  if (box.color) rect(box.x, top, 7, box.h, box.color, null, 0);
+  text(box.title, x, top + 26, { size: 17, weight: 700, color: box.color || '#182638' });
   const count = device.published == null ? '' : `${device.published} frames published`;
-  text(box.device || '', x, 54, { size: 11, color: '#8a97a6' });
-  const px = box.x + (WIDTH - SIDE) / 2, pic = pictures[box.device];
-  if (shown?.points.length) plot(box, shown, px, 64);
-  else {
-    rect(px, 64, SIDE, SIDE, '#0c1118');
-    if (pic) { const k = Math.min(SIDE / pic.w, SIDE / pic.h); ctx.imageSmoothingEnabled = false; ctx.drawImage(pic.canvas, px + (SIDE - pic.w * k) / 2, 64 + (SIDE - pic.h * k) / 2, pic.w * k, pic.h * k); }
-    else text(device.opaque ? 'compressed frames, not shown' : device.problem ? 'waiting for frames' : 'no image yet', px + SIDE / 2, 64 + SIDE / 2, { color: '#8a97a6', align: 'center' });
+  text(box.device || '', x, top + 42, { size: 11, color: '#8a97a6' });
+  let y = top + 60;
+  if (side) {
+    const px = box.x + (WIDTH - side) / 2, py = top + 52, pic = pictures[box.device];
+    if (shown?.points.length) plot(shown, px, py, side);
+    else {
+      rect(px, py, side, side, '#0c1118');
+      if (pic) { const k = Math.min(side / pic.w, side / pic.h); ctx.imageSmoothingEnabled = false; ctx.drawImage(pic.canvas, px + (side - pic.w * k) / 2, py + (side - pic.h * k) / 2, pic.w * k, pic.h * k); }
+      else text(device.opaque ? 'compressed frames, not shown' : device.problem ? 'waiting for frames' : 'no image yet', px + side / 2, py + side / 2, { color: '#8a97a6', align: 'center', max: side - 8 });
+    }
+    if (pic) text(`frame ${pic.index} · ${pic.shape[1]} × ${pic.shape[0]}`, px + 6, py + side - 8, { size: 11, color: '#dfe7f0', max: side - 12 });
+    y = py + side + 18;
   }
-  if (pic) text(`frame ${pic.index} · ${pic.shape[1]} × ${pic.shape[0]}`, px + 6, 64 + SIDE - 8, { size: 11, color: '#dfe7f0' });
-  let y = 64 + SIDE + 18;
   // Under the image, where a narrow box has room for it.
   if (pressed || count) { text(pressed ? 'PRESSURE. waits for a subscriber' : count, x, y, { size: 12, weight: pressed ? 700 : 400, color: pressed ? '#c0392b' : '#526174', max: inner }); y += 16; }
   if (shown) shown.text.split(', ').reduce((lines, part) => { const last = lines.at(-1); if (last && (last + part).length < WIDTH / 7.5) lines[lines.length - 1] = `${last}, ${part}`; else lines.push(part); return lines; }, [])
     .forEach(line => { text(line, x, y, { size: 12, weight: 600, max: inner }); y += 16; });
-  box.ring.length = box.slots.length = box.viewer.length = 0;
+  if (shown?.strip?.length) y = strip(box, shown, x, y, inner);
+  box.slots.length = box.viewer.length = 0; box.rings = {};
   const mine = Object.values(sessions).filter(s => !s.ended && s.ring.length);
-  const input = mine.filter(s => s.pid === box.pid && s.delivery !== 0).at(-1);
   if (box.upstream) {
-    text(input ? `Receive ring, ${input.ring.filter(c => c.state !== 'free').length} of ${input.ring.length} in use` : 'Not subscribed', x, y + 4, { size: 11, weight: 600, color: '#526174' });
-    y = input ? cellsAt(input.ring, x, y + 12, inner, box.ring) + 16 : y + 24;
+    // The newest receive ring from each upstream device, in the order of `upstream`: one per puller for a merge.
+    const ups = box.upstream.split(','), newest = new Map();
+    for (const s of mine) if (s.pid === box.pid && s.delivery !== 0) newest.set(sender(s) || s.k, s);
+    const inputs = [...newest].sort(([a], [b]) => ups.indexOf(a.device) - ups.indexOf(b.device));
+    const [, one] = inputs[0] || [];
+    text(inputs.length > 1 ? `Receive rings, one per ${inputs.every(([from]) => from.color) ? 'puller' : 'upstream device'}` : one ? `Receive ring, ${one.ring.filter(c => c.state !== 'free').length} of ${one.ring.length} in use` : 'Not subscribed',
+      x, y + 4, { size: 11, weight: 600, color: '#526174', max: inner });
+    y += 12;
+    for (const [from, s] of inputs) {
+      const indent = inputs.length > 1 ? 9 : 0, start = y;
+      y = cellsAt(s.ring, x + indent, y, inner - indent, box.rings[s.k] = [], 14, inputs.length > 1 ? Math.max(16, 84 / inputs.length) : 70) + 4;
+      if (indent) rect(x, start, 4, y - start - 7, from.color || '#b4c3d4', null, 2);
+    }
+    y += 12;
   }
-  if (pub) { text(`Source ring, ${pub.slots.length} slots`, x, y + 4, { size: 11, weight: 600, color: '#526174' }); y = cellsAt(pub.slots, x, y + 12, inner, box.slots) + 16; }
+  if (pub) { text(`Source ring, ${pub.slots.length} slots`, x, y + 4, { size: 11, weight: 600, color: '#526174' }); y = cellsAt(pub.slots, x, y + 12, inner, box.slots, 14, box.color ? 40 : 70) + 16; }
   else if (box.device && !box.pid) { text('Runs elsewhere, so its slots are not shown', x, y + 4, { size: 11, color: '#8a97a6' }); y += 24; }
   const viewer = mine.filter(s => s.delivery === 0 && !boxOf(s.pid) && sender(s) === box).at(-1);
   if (viewer) { text(`Viewer ring, latest, ${viewer.skipped} skipped`, x, y + 4, { size: 11, color: '#6a3fa0' }); cellsAt(viewer.ring, x, y + 10, inner, box.viewer, 9); }
+  ctx.restore();
+}
+// A row of cells, each in the colour of an upstream device: for a merge, the puller each of its last frames came from.
+function strip(box, shown, x, y, inner) {
+  const ups = (box.upstream || '').split(','), color = n => ofDevice(ups[n])?.color ?? PULLER[n % PULLER.length];
+  text(shown.strip_text || '', x, y + 4, { size: 11, weight: 600, color: '#526174', max: inner });
+  const size = 8, perRow = Math.max(1, Math.floor((inner + 2) / (size + 2))), values = shown.strip.slice(-perRow * 3);
+  values.forEach((n, i) => rect(x + i % perRow * (size + 2), y + 12 + Math.floor(i / perRow) * (size + 2), size, size, color(n), null, 2));
+  return y + 12 + Math.ceil(values.length / perRow) * (size + 2) + 12;
 }
 function drawFlying(now) {
   const time = +$('flight').value;
@@ -141,10 +197,10 @@ function drawFlying(now) {
     if (!from || !to) continue;
     const toViewer = to === from;
     if (p.kind === 'credit' && toViewer) continue;
-    const out = from.slots[sent.get(p.s.k + ':' + p.seq)] || { x: from.x + WIDTH, y: 64 + SIDE / 2 };
-    const edge = { x: to.x, y: to.ring[0]?.y ?? H / 2 };
-    const [a, b] = p.kind === 'frame' ? [out, (toViewer ? to.viewer : to.ring)[p.cell] || edge]
-      : [edge, { x: from.x + WIDTH, y: (from.slots[0]?.y ?? 64 + SIDE / 2) }];
+    const out = from.slots[sent.get(p.s.k + ':' + p.seq)] || { x: from.x + WIDTH, y: from.anchor };
+    const ring = (toViewer ? to.viewer : to.rings[p.s.k]) || [], edge = { x: to.x, y: ring[0]?.y ?? to.anchor };
+    const [a, b] = p.kind === 'frame' ? [out, ring[p.cell] || edge]
+      : [edge, { x: from.x + WIDTH, y: (from.slots[0]?.y ?? from.anchor) }];
     const u = (now - p.t) / time, v = u * u * (3 - 2 * u), x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * v;
     if (p.kind === 'frame') rect(x - 6, y - 6, 12, 12, hue(p.frame), '#182638');
     else { ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4); rect(-5, -5, 10, 10, '#f2c14e', '#a77d10', 0); ctx.restore(); }
@@ -154,9 +210,18 @@ function draw(now) {
   const scale = innerWidth / W, dpr = devicePixelRatio || 1, canvas = $('canvas'), w = Math.round(innerWidth * dpr), h = Math.round(H * scale * dpr);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; canvas.style.height = H * scale + 'px'; }
   ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-  // An arrow from each upstream device; several when the upstream is a set of instances, such as pullers.
+  // An arrow from each upstream device; several when the upstream is a set of instances, such as pullers,
+  // each in that instance's colour.
   for (const box of BOXES) for (const from of (box.upstream || '').split(',').map(ofDevice).filter(Boolean)) {
-    ctx.beginPath(); ctx.moveTo(from.x + WIDTH, 64 + SIDE / 2); ctx.lineTo(box.x, 64 + SIDE / 2); ctx.strokeStyle = '#b4c3d4'; ctx.lineWidth = 2; ctx.stroke();
+    const a = { x: from.x + WIDTH, y: from.anchor }, b = { x: box.x, y: box.anchor }, mid = (a.x + b.x) / 2;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.bezierCurveTo(mid, a.y, mid, b.y, b.x, b.y);
+    ctx.strokeStyle = from.color || box.color || '#b4c3d4'; ctx.globalAlpha = from.color || box.color ? 0.6 : 1; ctx.lineWidth = 2.5; ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  // Over a column of instances, how many there are and how they share the frames.
+  for (const column of COLUMNS) if (column.length > 1) {
+    const g = column[0].group;
+    text(g.delivery === 'pull' ? `${g.count} pullers, ${g.range} frame${g.range > 1 ? 's' : ''} a turn` : `${g.count} instances`,
+      column[0].x + WIDTH / 2, TOP + 15, { size: 14, weight: 700, align: 'center', max: WIDTH + GAP - 8 });
   }
   BOXES.forEach(drawBox); drawFlying(now);
   requestAnimationFrame(draw);
@@ -206,6 +271,7 @@ function syncSettings() {
         if (!set) {
           set = Object.assign(document.createElement('fieldset'), { innerHTML: `<legend>${box.title}</legend>` });
           set.dataset.device = name; $('settings').append(set);
+          if (box.color) { set.style.borderColor = box.color; set.querySelector('legend').style.color = box.color; }
         }
         const label = document.createElement('label'), input = document.createElement('input'), out = document.createElement('output');
         Object.assign(input, { type: 'range', min: s.low, max: s.high, step: (s.high - s.low) / 200 });

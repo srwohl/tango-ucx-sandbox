@@ -86,10 +86,11 @@ class Launcher:
             self.once.add(name)
         return process.pid
 
-    def device(self, program, name, show=False, publishes=True, **properties):
+    def device(self, program, name, show=False, publishes=True, group=None, **properties):
         """Registers a device of a server program (a .py file or an executable) and starts it.
 
-        A device that only subscribes (`publishes` false) has no image in the live view.
+        A device that only subscribes (`publishes` false) has no image in the live view. The devices of
+        one `group`, such as pullers, share a column of the live view.
         """
         import tango
 
@@ -105,17 +106,20 @@ class Launcher:
         command = [sys.executable, program] if program.suffix == ".py" else [program]
         pid = self.program(server.replace("/", "-"), [*command, server.split("/")[1]], show)
         self.box(name.split("/")[-1] if name.split("/")[-1] != "1" else program.stem, pid,
-                 name if publishes else None, properties.get("upstream"), controls=name)
+                 name if publishes else None, properties.get("upstream"), controls=name, group=group)
 
-    def box(self, title, pid=None, device=None, upstream=None, controls=None, command=None, options=None):
+    def box(self, title, pid=None, device=None, upstream=None, controls=None, command=None, options=None,
+            group=None):
         """Gives a program, or a device that runs elsewhere, a box in the live view.
 
         `device` has its images shown; `controls`, a device of ours, has its settings shown. A program
         with a `command` can be run again from the view, with its `options` as --name value, of which
-        the numbers can be changed there.
+        the numbers can be changed there. Boxes of one `group` ({"name", "count", "delivery", "range"}),
+        the instances of a recipe section, are drawn one above the other.
         """
         self.boxes.append({"title": title, "pid": pid, "device": device, "upstream": upstream,
-                           "controls": controls or device, "command": command, "options": options or {}})
+                           "controls": controls or device, "command": command, "options": options or {},
+                           "group": group})
 
     def view(self, port):
         """Starts the live view of all boxes so far."""

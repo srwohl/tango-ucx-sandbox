@@ -13,7 +13,7 @@ http = "127.0.0.1:{port.http}"
 stream = "tcp://127.0.0.1:{port.stream}"
 
 [panda]
-block = "sources/panda_replay"       # the sample positions, as a PandA serves them
+block = "sources/panda_replay"       # the sample positions, captured as the scan runs
 scan_file = "{root}/../testdata/nanomax-ptycho-eiger2x4m/000063.h5"
 layout = "nanomax"
 publishes = false
@@ -51,6 +51,7 @@ show = true
 program = "control/eiger_scan"
 detector = "127.0.0.1:{port.http}"
 wait_for = "{device.front}"
+panda = "{device.panda}"        # armed with each scan, as the detector is
 frames = 169
 period = 0.1                   # seconds per frame
 scans = 1

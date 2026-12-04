@@ -1,4 +1,8 @@
-"""Takes scans with an EIGER2 over its SIMPLON interface, as a beamline's control system would."""
+"""Takes scans with an EIGER2 over its SIMPLON interface, as a beamline's control system would.
+
+With --panda it arms that PandA too, with the series the detector gives at its arm, before it triggers the
+detector: the PandA then captures one sample position per exposure, at the same period.
+"""
 
 import argparse
 import json
@@ -30,6 +34,7 @@ def main():
     parser.add_argument("--scans", type=int, default=1, help="how many scans, one after another")
     parser.add_argument("--wait-for", metavar="DEVICE",
                         help="a Tango device that must be running first, such as the detector's front device")
+    parser.add_argument("--panda", metavar="DEVICE", help="a PandA to arm with each scan, as sources/panda_replay")
     args = parser.parse_args()
 
     def put(path, value=None, module="detector"):
@@ -57,9 +62,17 @@ def main():
     put("config/count_time", args.period * 0.9)
     if args.wait_for:
         wait_for(args.wait_for)
+    panda = None
+    if args.panda:
+        import tango
+
+        wait_for(args.panda)
+        panda = tango.DeviceProxy(args.panda)
     for _ in range(args.scans):
-        put("command/arm")
-        print("scan started", flush=True)
+        series = json.loads(put("command/arm"))["sequence id"]
+        if panda:
+            panda.Arm([series, args.frames, args.period])
+        print(f"scan started, series {series}", flush=True)
         put("command/trigger")
         put("command/disarm")
         print("scan finished", flush=True)

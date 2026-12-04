@@ -31,11 +31,17 @@ def decode(data, fields):
 def series(pipe):
     roi = pipe.option("roi", "")
     top, left, side = (int(n) for n in roi.split(",")) if roi else (0, 0, None)
+    turns, first, last = 0, None, None  # as a puller: its turns, and the frames of the last one
     for data, fields in pipe.frames(pipe.property("upstream")):
         image = decode(data, fields)
         if side:
             image = image[top:top + side, left:left + side]
         pipe.publish(image, fields)
+        index = int(fields["index"])
+        if last is None or index != last + 1:
+            turns, first = turns + 1, index
+        last = index
+        device.show(f"{turns} turns, last {first}-{last}")
 
 
 device.serve(series, "Bslz4Decode")

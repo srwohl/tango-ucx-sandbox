@@ -48,7 +48,14 @@ class Frames:
         return self
 
     def __exit__(self, *exception):
+        if self._subscription.ended() and self._subscription.outcome() != "end":
+            print(f"series {self._subscription.number}: {self._subscription.outcome()}", flush=True)
         self._subscription.close()
+
+    @property
+    def number(self):
+        """The series' number, counted by the upstream device from 1."""
+        return self._subscription.number
 
     def read(self, timeout=0):
         """The next frame as (image, fields), or None if there is none within `timeout` seconds.
@@ -89,6 +96,7 @@ class Pipe:
     def __init__(self, native):
         self._native = native
         self._layout = None
+        self._delivery = None
         if native.gpu >= 0:
             import cupy
 
@@ -125,17 +133,22 @@ class Pipe:
     def stopping(self):
         return self._native.stopping()
 
-    def subscribe(self, upstream):
-        """The next series of `upstream`, to read at one's own pace.
+    def subscribe(self, upstream, timeout=0.5):
+        """The next series of `upstream`, to read at one's own pace. Waiting if there is none within
+        `timeout` seconds; 0 only looks.
 
-        The device properties `delivery` (every, latest or pull; every by default) and `range` (frames
-        at each turn of a puller, 1 by default) choose how. A recipe sets them, not the block.
+        The device follows `upstream`: it joins each series as it begins, even while it still works on
+        the last one, and keeps it until asked. The device properties `delivery` (every, latest or
+        pull; every by default) and `range` (frames at each turn of a puller, 1 by default) choose how.
+        A recipe sets them, not the block.
         """
-        delivery, range = self.option("delivery", "every"), int(self.option("range", 1))
+        if self._delivery is None:  # device properties: each read asks the database
+            self._delivery = self.option("delivery", "every"), int(self.option("range", 1))
+        delivery, range = self._delivery
         try:
             # Not tango_ucx.every(). It has its own copy of the library, and two copies in one process
             # overwrite each other's trace file.
-            subscription = _device.Subscription(upstream, self._native.budget, delivery, range, self._native.gpu)
+            subscription = _device.Subscription(self._native, upstream, delivery, range, timeout)
         except RuntimeError as error:
             raise Waiting(f"cannot subscribe to {upstream}: {error}") from error
         return Frames(subscription)
@@ -248,8 +261,13 @@ _shown = 0
 _skipped = None  # the last content that came too soon after the one before
 
 
-def show(text, points=(), truth=()):
-    """Shows a text, and a path of (x, y) points, in this program's box of the live view.
+def show(text, points=(), truth=(), dots=False, strip=(), strip_text=""):
+    """Shows a text, and a path of (x, y) points, in this program's box of the live view. With `dots`,
+    the points are drawn one by one, coloured from the first to the last, as for the positions of a scan;
+    `truth` are then all of the scan's positions, drawn faint, and the last point is marked as the newest.
+
+    `strip` is a row of small numbers, each drawn as a cell in the colour of that upstream device, the
+    first of the property `upstream` being 0: which puller each frame came from. `strip_text` is its caption.
 
     At most five times a second. What comes sooner is kept, and shown when the series ends, so that a
     box ends on the last word, such as the final count.
@@ -259,7 +277,8 @@ def show(text, points=(), truth=()):
     if not directory:
         return
     content = {"text": text, "points": [(float(x), float(y)) for x, y in points],
-               "truth": [(float(x), float(y)) for x, y in truth]}
+               "truth": [(float(x), float(y)) for x, y in truth], "dots": bool(dots),
+               "strip": [int(n) for n in strip], "strip_text": strip_text}
     if time.monotonic() < _shown + 0.2:
         _skipped = content
         return
