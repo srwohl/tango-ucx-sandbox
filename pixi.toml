@@ -38,17 +38,17 @@ requests = "*"
 [pypi-dependencies]
 bootstrap4 = "*" # the style sheets of the simulator's web page
 
-# tango-ucx from the local checkout, whatever is checked out there: the CPU build here, and the
+# tango-ucx is built from a pinned commit of its GitHub repository: the CPU build here, and the
 # CUDA build in the cuda environment. The two must not be installed together.
 [feature.cpu.dependencies]
-tango-ucx = { path = "../../basler-ucx/tango-ucx" }
+tango-ucx = { git = "https://github.com/srwohl/tango-ucx.git", rev = "830bfbb7148186304fa6f66d16df0f93e60d4065" }
 
 # GPU blocks. `pixi run -e cuda ...`
 [feature.cuda]
 platforms = ["linux-64-cuda"]
 
 [feature.cuda.dependencies]
-tango-ucx-gpu = { path = "../../basler-ucx/tango-ucx/packages/tango-ucx-gpu" }
+tango-ucx-gpu = { git = "https://github.com/srwohl/tango-ucx.git", rev = "830bfbb7148186304fa6f66d16df0f93e60d4065", subdirectory = "packages/tango-ucx-gpu" }
 cuda-nvcc = "12.9.*"  # the CUDA build of tango-ucx finds the CUDA toolkit through it
 cupy-core = ">=14"
 cuda-version = "12.9.*"
