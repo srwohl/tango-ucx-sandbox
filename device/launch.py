@@ -65,7 +65,7 @@ class Launcher:
             sys.exit(import_error)
         if not self.attach:
             port = self.share or free_port()
-            os.environ["TANGO_HOST"] = f"{socket.gethostname() if self.share else '127.0.0.1'}:{port}"
+            os.environ["TANGO_HOST"] = f"{socket.getfqdn() if self.share else '127.0.0.1'}:{port}"
             os.environ["PYTANGO_DATABASE_NAME"] = str(self.logs / "tango.db")
             # Shared, it listens on every address of the host, not only the one its name has.
             listen = ["--host", "0.0.0.0"] if self.share else []

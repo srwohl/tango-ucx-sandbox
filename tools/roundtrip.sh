@@ -77,7 +77,7 @@ run() {
     done
     local logs
     logs=$(mktemp -d "${TMPDIR:-/tmp}/roundtrip-XXXXXX")
-    export TANGO_HOST=$(hostname):$port
+    export TANGO_HOST=$(hostname -f):$port
     local groups=()
     # Each part in a process group of its own, so that one TERM reaches pixi and the launcher in it, and
     # the launcher stops its devices.
@@ -94,7 +94,7 @@ run() {
     groups+=($!)
     wait_for demo/roundtrip-front/front 300 || { tail -n 30 "$logs/front.log"; exit 1; }
     echo "roundtrip: the front runs, TANGO_HOST=$TANGO_HOST. Waiting for the decoder; on the GPU host:"
-    echo "    tools/roundtrip.sh decode $(hostname)"
+    echo "    tools/roundtrip.sh decode $(hostname -f)"
     wait_for demo/roundtrip-decode/decode 900 || exit 1
     setsid pixi run -e cuda demo roundtrip-back --port 8766 >"$logs/back.log" 2>&1 &
     groups+=($!)
