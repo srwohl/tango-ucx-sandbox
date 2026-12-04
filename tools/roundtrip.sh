@@ -7,6 +7,7 @@
 #
 #   tools/roundtrip.sh run                                front, meter, one scan; then all stop
 #   tools/roundtrip.sh run --frames 5000 --period 0.001 --size 4148x4362 --scans 3
+#   tools/roundtrip.sh run --hold                         and keep running, for the live views
 #   tools/roundtrip.sh decode hpcnode080                  the decoder, in the database `run` started
 #
 # `run` waits up to 15 minutes for the decoder. Ctrl-C the decoder after each run and start it again in
@@ -24,7 +25,7 @@ export UCX_NET_DEVICES=${UCX_NET_DEVICES:-mlx5_0:1,mlx5_1:1}
 port=${ROUNDTRIP_PORT:-10000}  # of the shared Tango database
 
 usage() {
-    sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -68,13 +69,14 @@ decode() {
 }
 
 run() {
-    local frames=2000 period=0.005 size="" scans=1
+    local frames=2000 period=0.005 size="" scans=1 hold=no
     while (($#)); do
         case $1 in
             --frames) frames=$2; shift ;;
             --period) period=$2; shift ;;
             --size) size=$2; shift ;;
             --scans) scans=$2; shift ;;
+            --hold) hold=yes ;;
             *) usage ;;
         esac
         shift
@@ -119,6 +121,11 @@ run() {
         exit 1
     fi
     echo "roundtrip: logs in $logs"
+    if [[ $hold == yes ]]; then
+        # The live views stay, at 127.0.0.1:8765 (front) and :8766 (meter), until Ctrl-C or a TERM.
+        echo "roundtrip: holding, for the live views; Ctrl-C ends it"
+        while true; do sleep 1; done
+    fi
 }
 
 (($#)) || usage
