@@ -4,6 +4,9 @@ A bslz4 image is the chunk format of HDF5's bitshuffle filter, so it is written 
 without decoding it. Each device writes its own file per series, <directory>/<prefix>_<series>_<device>.h5,
 and several can share the work as pullers. Each file records in /entry/data/frame which detector image
 each of its rows is. tools/hdf5_master.py joins the files of a series into one virtual dataset.
+
+Of an indexed frame (codec 2) only the bslz4 bytes are written, without the table after them, so that each
+chunk is as the bitshuffle filter writes it.
 """
 
 from pathlib import Path
@@ -12,6 +15,7 @@ import bitshuffle.h5
 import h5py
 
 import device
+from blocks.transforms.bslz4_index import end_of
 
 DTYPES = {8: "u1", 16: "<u2", 32: "<u4"}
 
@@ -35,6 +39,8 @@ def series(pipe):
             row = len(frames)
             images.resize(row + 1, axis=0)
             frames.resize(row + 1, axis=0)
+            if fields["codec"] == 2:
+                data = data[:end_of(data, int(fields["table_at"]), height * width, bits // 8)]
             images.id.write_direct_chunk((row, 0, 0), data.tobytes())
             frames[row] = int(fields["frame"])
             index = int(fields["index"])

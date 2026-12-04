@@ -6,7 +6,14 @@ LZ4 data. A block holds `block` elements, bit-transposed. The last block holds w
 to a multiple of 8 elements, and the last few elements follow uncompressed.
 
 Three kernels: one thread finds the blocks, one warp per block decodes its LZ4, and one thread per
-element puts its bits back together.
+element puts its bits back together. A fourth copies the raw last elements.
+
+With a table of where each block starts (bslz4_index.block_table, made on the CPU where the image
+arrives), one thread per block reads its length instead, and nothing walks the chain of blocks.
+
+Given the block size, decode() does not wait for the GPU: it only queues kernels on the current CUDA
+stream. Frames decoded on several streams then overlap, and the one thread that finds the blocks of
+one frame runs beside the other frames' kernels.
 """
 
 import math
@@ -29,6 +36,19 @@ extern "C" __global__ void find_blocks(const u8 *data, int blocks, u64 *starts, 
         at += 4 + lengths[b];
     }
     *rest = at;
+}
+
+// With the table of where each block's length is: one thread a block, and no chain to follow.
+extern "C" __global__ void read_blocks(const u8 *data, const unsigned *table, int blocks, u64 *starts,
+                                       unsigned *lengths, u64 *rest)
+{
+    int b = blockIdx.x * blockDim.x + threadIdx.x;
+    if(b >= blocks)
+        return;
+    lengths[b] = big_endian(data + table[b]);
+    starts[b] = table[b] + 4;
+    if(b == blocks - 1)
+        *rest = starts[b] + lengths[b];
 }
 
 // One warp per block. LZ4 is a chain of sequences, each some literal bytes and then a match, a copy of
@@ -95,6 +115,14 @@ extern "C" __global__ void unshuffle(const u8 *shuffled, u64 elements, u64 block
         out[e * size + j] = value;
     }
 }
+
+// The last elements, fewer than 8, follow the blocks raw, from where find_blocks stopped.
+extern "C" __global__ void copy_tail(const u8 *data, const u64 *rest, u64 bytes, u8 *out)
+{
+    u64 i = (u64)blockIdx.x * blockDim.x + threadIdx.x;
+    if(i < bytes)
+        out[i] = data[*rest + i];
+}
 """
 
 _module = None
@@ -104,23 +132,35 @@ def _kernels():
     global _module
     if _module is None:
         _module = cupy.RawModule(code=SOURCE)
-    return (_module.get_function(name) for name in ("find_blocks", "lz4", "unshuffle"))
+    return tuple(_module.get_function(name) for name in KERNELS)
 
 
-def decode(data, shape, dtype):
-    """The image of `shape` and `dtype` in the bslz4 bytes `data`, a CuPy uint8 array."""
-    find_blocks, lz4, unshuffle = _kernels()
+KERNELS = ("find_blocks", "lz4", "unshuffle", "copy_tail", "read_blocks")
+
+
+def decode(data, shape, dtype, block_bytes=None, table=None):
+    """The image of `shape` and `dtype` in the bslz4 bytes `data`, a CuPy uint8 array, decoded on the
+    current CUDA stream. Without `block_bytes`, the block size is read from the header, which waits for
+    the GPU; with it, nothing waits, and the image is ready when the stream reaches it. `table`, a CuPy
+    uint32 array from bslz4_index.block_table, says where the blocks are, so they are not looked for."""
+    find_blocks, lz4, unshuffle, copy_tail, read_blocks = _kernels()
     size = dtype.itemsize
-    header = data[:12].get().tobytes()
+    if block_bytes is None:
+        block_bytes = int.from_bytes(data[8:12].get().tobytes(), "big")
     elements = math.prod(shape)
-    block = int.from_bytes(header[8:12], "big") // size
+    block = block_bytes // size
     full, remainder = divmod(elements, block)
     last_block = remainder - remainder % 8
     blocks = full + (last_block > 0)
     compressed = full * block + last_block  # the elements in blocks; the rest follow raw
     starts, lengths = cupy.empty(blocks, cupy.uint64), cupy.empty(blocks, cupy.uint32)
     rest = cupy.empty(1, cupy.uint64)
-    find_blocks((1,), (1,), (data, cupy.int32(blocks), starts, lengths, rest))
+    if table is not None and len(table) != blocks:
+        raise ValueError(f"the table has {len(table)} blocks, the image {blocks}")
+    if table is None or not blocks:  # without blocks, there is no chain to walk: only where the rest is
+        find_blocks((1,), (1,), (data, cupy.int32(blocks), starts, lengths, rest))
+    else:
+        read_blocks(((blocks + 255) // 256,), (256,), (data, table, cupy.int32(blocks), starts, lengths, rest))
     shuffled = cupy.empty(blocks * block * size, cupy.uint8)
     lz4(((blocks + 3) // 4,), (128,), (data, starts, lengths, cupy.int32(blocks), cupy.uint64(block * size),
                                        shuffled))  # four warps, so four blocks, to a thread block
@@ -129,6 +169,5 @@ def decode(data, shape, dtype):
                                                      cupy.int32(size), cupy.uint64(last_block), out))
     if compressed < elements:
         tail = (elements - compressed) * size
-        first = int(rest.get()[0])
-        out[compressed * size:] = data[first:first + tail]
+        copy_tail(((tail + 255) // 256,), (256,), (data, rest, cupy.uint64(tail), out[compressed * size:]))
     return out.view(dtype).reshape(shape)

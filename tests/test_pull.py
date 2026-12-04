@@ -33,7 +33,9 @@ def check_shares(*options):
     try:
         for line in process.stdout:
             seen.append(line)
-            if match := re.match(r"check: (\d+) frames, (\d+) wrong, frames (\S+)", line):
+            # The pullers' reports of the first series. Another's of the next can come before the last of
+            # them, as each puller ends a series in its own time.
+            if match := re.match(r"check: series 1, (\d+) frames, (\d+) wrong, frames (\S+)", line):
                 reports.append(match)
                 if len(reports) == 3:
                     break

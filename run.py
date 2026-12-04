@@ -87,12 +87,15 @@ def main():
                         help="memory budget of each device that does not set budget_mib")
     parser.add_argument("--cpp", action="store_true", help="run the C++ build of a block where there is one")
     parser.add_argument("--port", type=int, default=8765, help="port of the live view")
+    parser.add_argument("--share", type=int, metavar="PORT",
+                        help="run this run's Tango database at this host's name and PORT, not 127.0.0.1, so "
+                             "that recipes on other hosts can use it: TANGO_HOST=<this host>:PORT there")
     args = parser.parse_args()
     name, entries = recipe(args.recipe, args.set)
 
     # An entry with `device` names a device that runs elsewhere, in the Tango database of TANGO_HOST.
     names = {section: devices(name, section, entry) for section, entry in entries.items()}
-    with Launcher(attach=any("device" in entry for entry in entries.values())) as launch:
+    with Launcher(attach=any("device" in entry for entry in entries.values()), share=args.share) as launch:
         fill(entries, launch.logs, names)
         for section, entry in entries.items():
             properties = {key: v for key, v in entry.items() if key not in LAUNCH}

@@ -49,3 +49,7 @@ def test_opaque_frames_in_gpu_memory(source, check):
 
 def test_compressed_images_are_decoded_on_the_gpu():
     check_eiger("eiger-gpu")
+
+
+def test_images_without_a_table_of_blocks_are_decoded_on_the_gpu():
+    check_eiger("eiger-gpu", "--set", "front.indexed=false")

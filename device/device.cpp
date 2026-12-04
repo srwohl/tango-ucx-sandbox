@@ -7,6 +7,7 @@
 #include <map>
 #include <mutex>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -355,6 +356,54 @@ void copy_fields(const TangoUcx::Batch &from, TangoUcx::Slot &to)
 {
     // A record is the frame index and the timestamp, 8 bytes each, then the fields.
     std::memcpy(to.fields().data(), static_cast<const std::byte *>(from.records()) + 16, to.fields().size());
+}
+
+namespace
+{
+std::uint64_t big_endian(const std::byte *p, int bytes)
+{
+    std::uint64_t value = 0;
+    for(int i = 0; i < bytes; ++i)
+        value = value << 8 | std::uint64_t(p[i]);
+    return value;
+}
+} // namespace
+
+std::size_t bslz4_blocks(std::span<const std::byte> data, std::size_t itemsize)
+{
+    if(data.size() < 12)
+        throw std::invalid_argument("a bslz4 image of " + std::to_string(data.size()) + " bytes has no header");
+    const auto decoded = big_endian(data.data(), 8), block_bytes = big_endian(data.data() + 8, 4);
+    if(!itemsize || !block_bytes || block_bytes % itemsize || decoded % itemsize)
+        throw std::invalid_argument("a bslz4 image of " + std::to_string(decoded) + " bytes in blocks of " +
+                                    std::to_string(block_bytes) + " is not made of " + std::to_string(itemsize) +
+                                    "-byte elements");
+    const auto elements = decoded / itemsize, block = block_bytes / itemsize;
+    const auto remainder = elements % block;
+    return elements / block + (remainder - remainder % 8 > 0);
+}
+
+void bslz4_table(std::span<const std::byte> data, std::size_t itemsize, std::span<std::byte> table)
+{
+    const auto blocks = bslz4_blocks(data, itemsize);
+    if(table.size() != 4 * blocks)
+        throw std::invalid_argument("a table of " + std::to_string(table.size()) + " bytes for " +
+                                    std::to_string(blocks) + " blocks");
+    if(data.size() > UINT32_MAX)
+        throw std::invalid_argument("a bslz4 image of more than 4 GiB");
+    std::uint64_t at = 12;
+    for(std::size_t b = 0; b < blocks; ++b)
+    {
+        if(at + 4 > data.size() || at + 4 + big_endian(data.data() + at, 4) > data.size())
+            throw std::invalid_argument("block " + std::to_string(b) + " of a bslz4 image runs past its end");
+        for(int i = 0; i < 4; ++i)
+            table[4 * b + i] = std::byte(at >> 8 * i & 0xff);
+        at += 4 + big_endian(data.data() + at, 4);
+    }
+    // What the blocks do not hold, fewer than 8 elements, follows raw.
+    const auto elements = big_endian(data.data(), 8) / itemsize, block = big_endian(data.data() + 8, 4) / itemsize;
+    if(at + elements % block % 8 * itemsize > data.size())
+        throw std::invalid_argument("the last elements of a bslz4 image run past its end");
 }
 
 int serve(int argc, char *argv[], const char *class_name, std::function<void(Pipe &)> series,

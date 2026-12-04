@@ -17,10 +17,14 @@ def test_every_image_arrives_decoded_and_in_order():
     check_eiger("eiger")
 
 
-def check_eiger(recipe):
+def test_images_without_a_table_of_blocks_too():
+    check_eiger("eiger", "--set", "front.indexed=false")
+
+
+def check_eiger(recipe, *options):
     """Runs an EIGER recipe for 200 images: the front misses none, and the meter counts all, in order."""
-    process = subprocess.Popen([sys.executable, ROOT / "run.py", recipe, "--port", "0", "--set", "scan.frames=200"],
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    process = subprocess.Popen([sys.executable, ROOT / "run.py", recipe, "--port", "0", "--set", "scan.frames=200",
+                                *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     limit = threading.Timer(60, process.terminate)
     limit.start()
     front = meter = None

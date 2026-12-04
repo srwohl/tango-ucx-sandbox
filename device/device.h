@@ -67,6 +67,18 @@ std::span<const Pixel> pixels(const TangoUcx::Batch &batch);
 std::span<Pixel> pixels(TangoUcx::Slot &slot);
 void copy_fields(const TangoUcx::Batch &from, TangoUcx::Slot &to);
 
+// bslz4, as an EIGER sends each image: the decoded size (8 bytes) and the block size in bytes (4),
+// big-endian; then each block as a 4-byte big-endian length and its LZ4 data. A block holds block size /
+// itemsize elements, the last one what remains rounded down to a multiple of 8 elements, if that is not
+// nothing; the last few elements follow raw.
+// The blocks of the bslz4 image `data`. Throws std::invalid_argument when its header is short, or its
+// sizes are not whole elements of `itemsize` bytes.
+std::size_t bslz4_blocks(std::span<const std::byte> data, std::size_t itemsize);
+// Writes to `table`, 4 bytes a block, where each block's length is, counted from the start of `data`, as
+// a little-endian uint32. Throws std::invalid_argument when a block, or the raw elements after the
+// blocks, run past the end of `data`, or `table` has not 4 bytes a block.
+void bslz4_table(std::span<const std::byte> data, std::size_t itemsize, std::span<std::byte> table);
+
 // Runs a Tango server whose devices call series() again and again, once per series. Its devices have
 // the settings, after delay_ms.
 int serve(int argc, char *argv[], const char *class_name, std::function<void(Pipe &)> series,

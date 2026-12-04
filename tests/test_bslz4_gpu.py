@@ -16,6 +16,7 @@ import bitshuffle
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "blocks/transforms"))
 from bslz4_gpu import decode  # noqa: E402
+from bslz4_index import block_table  # noqa: E402
 
 BLOCK_BYTES = 8192
 
@@ -38,3 +39,22 @@ def test_matches_the_bitshuffle_library(shape, dtype):
     image[::7, ::5] = np.iinfo(dtype).max
     data = cupy.asarray(np.frombuffer(bslz4(image), np.uint8))
     assert np.array_equal(decode(data, shape, dtype).get(), image)
+    # Given the block size, nothing waits for the GPU: the same image, on another stream.
+    with cupy.cuda.Stream(non_blocking=True) as stream:
+        image_there = decode(data, shape, dtype, BLOCK_BYTES)
+    stream.synchronize()
+    assert np.array_equal(image_there.get(), image)
+    # With the table of blocks made on the CPU, the blocks are not looked for: the same image.
+    encoded = bslz4(image)
+    table = cupy.asarray(block_table(encoded, image.size, dtype.itemsize, BLOCK_BYTES))
+    assert np.array_equal(decode(data, shape, dtype, BLOCK_BYTES, table).get(), image)
+
+
+def test_the_table_finds_what_walking_finds():
+    """Each entry is where a block's length is: the next block starts 4 bytes and that length later."""
+    image = (np.arange(2068 * 2162) % 1000).astype("<u4").reshape(2068, 2162)
+    encoded = bslz4(image)
+    table = block_table(encoded, image.size, 4, BLOCK_BYTES)
+    assert table[0] == 12
+    lengths = [int.from_bytes(encoded[at:at + 4], "big") for at in table]
+    assert list(table[1:]) == [at + 4 + n for at, n in zip(table[:-1], lengths[:-1])]

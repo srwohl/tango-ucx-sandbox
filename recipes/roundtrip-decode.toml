@@ -1,0 +1,15 @@
+# The round trip between two hosts, part 2 of 3, on the GPU host (hpcnode089). The compressed frames of
+# roundtrip-front arrive in this GPU's memory, are decoded there and published from there to
+# roundtrip-back. `memory` is a CUDA device in PCI bus order (CUDA_DEVICE_ORDER=PCI_BUS_ID): cuda:1 is
+# hpcnode089's H200 next to its network cards.
+
+[front]
+device = "demo/roundtrip-front/front"
+
+[decode]
+block = "transforms/bslz4_decode"
+upstream = "front"
+memory = "cuda:1"
+budget_mib = 2048              # decoded frames in flight back: 16 MiB each at 2048x2048, 32-bit
+start_every = 1                # roundtrip-back's meter, which runs elsewhere
+show = true

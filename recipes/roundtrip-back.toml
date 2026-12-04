@@ -1,0 +1,13 @@
+# The round trip between two hosts, part 3 of 3, on the host with the detector (hpcnode080). A meter
+# receives the decoded frames of roundtrip-decode into this host's GPU and measures their rate.
+
+[decode]
+device = "demo/roundtrip-decode/decode"
+
+[meter]
+block = "sinks/meter"
+upstream = "decode"
+memory = "cuda:0"
+budget_mib = 2048
+publishes = false
+show = true

@@ -1,0 +1,22 @@
+# The round trip between two hosts, part 1 of 3, on the host with the detector (hpcnode080). With
+# roundtrip-decode on the GPU host and roundtrip-back here, EIGER frames go compressed from this host's
+# memory to the other host's GPU, are decoded there, and come back decoded into this host's GPU. All three
+# share the Tango database this part starts with --share PORT; the others attach to it with TANGO_HOST.
+#
+# The front publishes from host memory, as a real EIGER receiver does: the detector's ZMQ stream arrives
+# there. Nothing here starts a scan; eiger_scan does, once all three parts run.
+
+[detector]
+program = "sources/eiger_simulator"
+size = "2048x2048"             # width x height; 4148x4362 is an EIGER2 16M
+http = "127.0.0.1:18080"       # fixed, so that eiger_scan can be pointed at it
+stream = "tcp://127.0.0.1:19500"
+
+[front]
+block = "sources/eiger_stream"
+stream = "tcp://127.0.0.1:19500"
+pullers = 2
+queue = 1000
+budget_mib = 1024              # compressed frames in flight to the other host
+start_every = 1                # the decoder, which runs elsewhere and so is not counted here
+show = true

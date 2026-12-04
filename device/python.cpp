@@ -90,6 +90,42 @@ bool publish_bytes(Pipe &pipe, py::buffer data, const std::string &fields)
     return true;
 }
 
+// The bslz4 image `data`, then zero to three zero bytes so that the table after it starts at a multiple of 4,
+// then the table: where each block's length is, a little-endian uint32 each (bslz4_table). The image is
+// walked in the slot, where it was just copied. A malformed image, or a frame longer than the series',
+// throws ValueError, and nothing is published.
+bool publish_bslz4_indexed(Pipe &pipe, py::buffer data, const std::string &fields, std::size_t itemsize)
+{
+    const auto info = data.request();
+    const auto bytes = std::size_t(info.size * info.itemsize);
+    py::gil_scoped_release release;
+    const auto table_at = (bytes + 3) / 4 * 4;
+    const auto frame = table_at + 4 * bslz4_blocks({static_cast<const std::byte *>(info.ptr), bytes}, itemsize);
+    auto slot = pipe.slot(frame);
+    if(!slot)
+        return false;
+    const auto payload = slot->payload();
+    if(payload.size() < frame)
+        throw std::invalid_argument("a slot of " + std::to_string(payload.size()) + " bytes for a frame of " +
+                                    std::to_string(frame));
+    std::memcpy(payload.data(), info.ptr, bytes);
+    std::memset(payload.data() + bytes, 0, table_at - bytes);
+    bslz4_table(payload.first(bytes), itemsize, payload.subspan(table_at, frame - table_at));
+    std::memcpy(slot->fields().data(), fields.data(), slot->fields().size());
+    std::move(*slot).publish_bytes(frame);
+    return true;
+}
+
+// The table of publish_bslz4_indexed alone, as a uint32 array.
+py::array_t<std::uint32_t> bslz4_table_of(py::buffer data, std::size_t itemsize)
+{
+    const auto info = data.request();
+    const std::span image(static_cast<const std::byte *>(info.ptr), std::size_t(info.size * info.itemsize));
+    py::array_t<std::uint32_t> table(py::ssize_t(bslz4_blocks(image, itemsize)));
+    bslz4_table(image, itemsize, {reinterpret_cast<std::byte *>(table.mutable_data()), std::size_t(table.nbytes())});
+    return table;
+}
+
 // One series of an upstream device, joined by the pipe's follower of that device.
 class Subscription
 {
@@ -248,6 +284,7 @@ PYBIND11_MODULE(_device, module)
         .def("begin", &begin, py::call_guard<py::gil_scoped_release>())
         .def("publish", &publish)
         .def("publish_bytes", &publish_bytes)
+        .def("publish_bslz4_indexed", &publish_bslz4_indexed)
         .def("stopping", [](const Pipe &pipe) { return pipe.stop.stop_requested(); });
     py::class_<Subscription>(module, "Subscription")
         .def(py::init<Pipe &, const std::string &, const std::string &, std::uint32_t, double>(),
@@ -263,4 +300,5 @@ PYBIND11_MODULE(_device, module)
         .def_readonly("bytes", &GpuSlot::bytes)
         .def("publish", &GpuSlot::publish);
     module.def("serve", &serve_python);
+    module.def("bslz4_table", &bslz4_table_of);
 }

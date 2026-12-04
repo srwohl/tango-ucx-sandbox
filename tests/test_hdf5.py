@@ -1,4 +1,5 @@
-"""The eiger-hdf5 recipe: two writers share the images; the master file has every one, pixel for pixel."""
+"""The eiger-hdf5 recipe: two writers share the images; the master file has every one, pixel for pixel. Indexed
+frames are written without their table of blocks."""
 
 import re
 import signal
@@ -10,15 +11,17 @@ from pathlib import Path
 import bitshuffle.h5  # noqa: F401  the filter, to read the images back
 import h5py
 import numpy as np
+import pytest
 
 ROOT = Path(__file__).parent.parent
 FRAMES = 100
 
 
-def test_two_writers_write_every_image_once():
+@pytest.mark.parametrize("indexed", ["true", "false"])
+def test_two_writers_write_every_image_once(indexed):
     process = subprocess.Popen([sys.executable, ROOT / "run.py", "eiger-hdf5", "--port", "0",
-                                "--set", f"scan.frames={FRAMES}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True)
+                                "--set", f"scan.frames={FRAMES}", "--set", f"front.indexed={indexed}"],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     limit = threading.Timer(60, process.terminate)
     limit.start()
     seen, written = [], []

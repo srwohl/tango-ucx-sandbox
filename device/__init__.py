@@ -232,6 +232,46 @@ class Pipe:
         elif not self._native.publish_bytes(data, values):
             raise Stopping
 
+    def publish_bslz4_indexed(self, data, itemsize, fields={}, limit=None):
+        """Publishes a bslz4 image as an opaque frame with the table of its blocks after it: its bytes, zero
+        to three zero bytes so that the table starts at a multiple of 4, then where each block's 4-byte
+        length is, from the start of the frame, as a little-endian uint32 each. The field `table_at` is set
+        to where the table starts. A malformed image raises ValueError, and nothing is published.
+
+        As publish_bytes otherwise. `limit` must leave room for the padding and the table.
+        """
+        gpu = self._native.gpu >= 0
+        data = np.frombuffer(data, np.uint8) if isinstance(data, (bytes, bytearray, memoryview)) else data
+        data = np.ascontiguousarray(data.get() if _on_gpu(data) else data)  # the table is made in host memory
+        table_at = (data.nbytes + 3) // 4 * 4
+        fields = {name: value for name, value in {**fields, "table_at": table_at}.items() if name != "index"}
+        if self._layout is None:
+            if not limit:
+                raise ValueError("the first opaque frame of a series must give the limit of its frames")
+            self.begin_bytes(limit, fields)
+        if self._layout[1] != "bytes" or self._layout[2] != tuple(fields):
+            raise ValueError(f"this series has frames of {self._layout}, not opaque frames with {tuple(fields)}")
+        if table_at > self._limit:
+            raise ValueError(f"a frame of {table_at} bytes and a table is longer than this series' {self._limit}")
+        values = np.array(tuple(fields.values()), self._field_dtype).tobytes() if fields else b""
+        if gpu:
+            import cupy
+
+            table = _device.bslz4_table(data, itemsize)
+            frame = np.zeros(table_at + table.nbytes, np.uint8)
+            frame[:data.nbytes], frame[table_at:] = data.reshape(-1).view(np.uint8), table.view(np.uint8)
+            if frame.nbytes > self._limit:
+                raise ValueError(f"a frame of {frame.nbytes} bytes is longer than this series' {self._limit}")
+            frame = cupy.asarray(frame)
+            slot = self._native.gpu_slot(frame.nbytes)
+            if slot is None:
+                raise Stopping
+            cupy.cuda.runtime.memcpyAsync(slot.pointer, frame.data.ptr, frame.nbytes,
+                                          cupy.cuda.runtime.memcpyDeviceToDevice, 0)
+            slot.publish(values)
+        elif not self._native.publish_bslz4_indexed(data, values, itemsize):
+            raise Stopping
+
     def begin_bytes(self, limit, fields={}):
         """Starts an opaque series before its first frame, once its subscribers have joined.
 

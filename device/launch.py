@@ -28,11 +28,13 @@ def interrupted(*_):
 class Launcher:
     """A context in which programs run. By default it has its own Tango database.
 
-    With `attach`, it uses the database in TANGO_HOST and removes its devices from it at the end.
+    With `attach`, it uses the database in TANGO_HOST and removes its devices from it at the end. With
+    `share`, a port, its own database is at this host's name and that port, for other hosts to attach to.
     """
 
-    def __init__(self, attach=False):
+    def __init__(self, attach=False, share=None):
         self.attach = attach
+        self.share = share
         # In the system's temporary folder, unless SANDBOX_LOGS names another, as the tests do.
         self.logs = Path(tempfile.mkdtemp(prefix="tango-ucx-pipeline-", dir=os.environ.get("SANDBOX_LOGS")))
         self.running = []
@@ -62,10 +64,12 @@ class Launcher:
         if self.attach and "TANGO_HOST" not in os.environ:
             sys.exit(import_error)
         if not self.attach:
-            port = free_port()
-            os.environ["TANGO_HOST"] = f"127.0.0.1:{port}"
+            port = self.share or free_port()
+            os.environ["TANGO_HOST"] = f"{socket.gethostname() if self.share else '127.0.0.1'}:{port}"
             os.environ["PYTANGO_DATABASE_NAME"] = str(self.logs / "tango.db")
-            self.program("database", [sys.executable, "-m", "tango.databaseds.database", "--port", str(port), "2"])
+            # Shared, it listens on every address of the host, not only the one its name has.
+            listen = ["--host", "0.0.0.0"] if self.share else []
+            self.program("database", [sys.executable, "-m", "tango.databaseds.database", *listen, "--port", str(port), "2"])
         import tango
 
         for _ in range(100):
