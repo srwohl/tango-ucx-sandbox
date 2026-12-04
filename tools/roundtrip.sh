@@ -28,20 +28,24 @@ usage() {
     exit 2
 }
 
-# Waits until the Tango device $1 is running, for at most $2 seconds.
+# Waits until the Tango device $1 is running, for at most $2 seconds. The code is an argument, not input:
+# a command started with its input closed must still run it.
 wait_for() {
-    pixi run -e cuda python - "$1" "$2" <<'EOF'
-import sys, time, tango
+    pixi run -e cuda python -c '
+import os, socket, sys, time, tango
 name, end = sys.argv[1], time.monotonic() + float(sys.argv[2])
+database = os.environ["TANGO_HOST"]
+host, port = database.rsplit(":", 1)
 while time.monotonic() < end:
     try:
+        socket.create_connection((host, int(port)), timeout=2).close()
         if tango.Database().get_device_exported(name).value_string:
             sys.exit(0)
-    except tango.DevFailed:
+    except (OSError, tango.DevFailed):
         pass
     time.sleep(1)
-sys.exit(f"{name} is not running after {sys.argv[2]} s")
-EOF
+sys.exit(f"{name} is not running at TANGO_HOST={database} after {sys.argv[2]} s")
+' "$1" "$2"
 }
 
 decode() {
@@ -93,7 +97,7 @@ run() {
         ${size:+--set "detector.size=\"$size\""} >"$logs/front.log" 2>&1 &
     groups+=($!)
     wait_for demo/roundtrip-front/front 300 || { tail -n 30 "$logs/front.log"; exit 1; }
-    echo "roundtrip: the front runs, TANGO_HOST=$TANGO_HOST. Waiting for the decoder; on the GPU host:"
+    echo "roundtrip: the front runs, TANGO_HOST=$TANGO_HOST, logs in $logs. Waiting for the decoder; on the GPU host:"
     echo "    tools/roundtrip.sh decode $(hostname -f)"
     wait_for demo/roundtrip-decode/decode 900 || exit 1
     setsid pixi run -e cuda demo roundtrip-back --port 8766 >"$logs/back.log" 2>&1 &
