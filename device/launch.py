@@ -69,7 +69,8 @@ class Launcher:
             os.environ["PYTANGO_DATABASE_NAME"] = str(self.logs / "tango.db")
             # Shared, it listens on every address of the host, not only the one its name has.
             listen = ["--host", "0.0.0.0"] if self.share else []
-            self.program("database", [sys.executable, "-m", "tango.databaseds.database", *listen, "--port", str(port), "2"])
+            self.program("database", [sys.executable, Path(__file__).parent / "tango_database.py", *listen,
+                                      "--port", str(port), "2"])
         import tango
 
         for _ in range(100):
