@@ -49,6 +49,29 @@ sys.exit(f"{name} is not running at TANGO_HOST={database} after {sys.argv[2]} s"
 ' "$1" "$2"
 }
 
+# What an earlier run left on this host, if it did not stop: its database holds the port, its devices their
+# names, its simulator and live views their ports. Their command lines say what they are.
+LEFT="run\.py roundtrip-|demo roundtrip-|demo-roundtrip-|tango_database\.py|eiger_simulator\.py --http 127\.0\.0\.1:18080|view/view\.py 876[56] "
+
+leftovers() {
+    pgrep -u "$(id -un)" -f "$LEFT" | grep -vx "$$" || true
+}
+
+clean() {
+    local pids
+    pids=$(leftovers)
+    [[ -n $pids ]] || return 0
+    echo "roundtrip: stopping what an earlier run left on $(hostname -s):"
+    # shellcheck disable=SC2086
+    ps -o pid=,pgid=,etime=,args= -p "$(echo $pids | tr ' ' ',')" | cut -c1-160 | sed 's/^/    /'
+    # shellcheck disable=SC2086
+    kill -TERM $pids 2>/dev/null || true
+    sleep 3
+    pids=$(leftovers)
+    # shellcheck disable=SC2086
+    [[ -z $pids ]] || kill -KILL $pids 2>/dev/null || true
+}
+
 decode() {
     (($# >= 1)) || usage
     local db=$1 roi=""
@@ -60,6 +83,7 @@ decode() {
         esac
         shift
     done
+    clean
     export TANGO_HOST=$db:$port CUDA_DEVICE_ORDER=PCI_BUS_ID
     # In a process group of its own, so that a TERM here reaches pixi and the launcher in it.
     setsid pixi run -e cuda demo roundtrip-decode ${roi:+--set "decode.roi=\"$roi\""} &
@@ -81,6 +105,7 @@ run() {
         esac
         shift
     done
+    clean
     local logs
     logs=$(mktemp -d "${TMPDIR:-/tmp}/roundtrip-XXXXXX")
     export TANGO_HOST=$(hostname -f):$port

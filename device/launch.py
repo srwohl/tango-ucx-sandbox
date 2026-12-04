@@ -25,6 +25,17 @@ def interrupted(*_):
     raise KeyboardInterrupt
 
 
+def port_free(port):
+    """Whether nothing listens on `port` of this host."""
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # a run that just ended leaves TIME_WAIT
+        try:
+            s.bind(("", port))
+            return True
+        except OSError:
+            return False
+
+
 class Launcher:
     """A context in which programs run. By default it has its own Tango database.
 
@@ -65,6 +76,9 @@ class Launcher:
             sys.exit(import_error)
         if not self.attach:
             port = self.share or free_port()
+            if self.share and not port_free(port):
+                # Another database, likely of an earlier run: its devices would be taken for ours.
+                sys.exit(f"port {port} is in use on this host; is an earlier run still going?")
             os.environ["TANGO_HOST"] = f"{socket.getfqdn() if self.share else '127.0.0.1'}:{port}"
             os.environ["PYTANGO_DATABASE_NAME"] = str(self.logs / "tango.db")
             # Shared, it listens on every address of the host, not only the one its name has.
