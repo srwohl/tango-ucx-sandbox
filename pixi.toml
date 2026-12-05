@@ -56,9 +56,41 @@ libcufft = "*"
 cuda-nvrtc = "*"
 cuda-cudart-dev = "*" # CuPy compiles its kernels against these headers
 
+# PyNX builds the object, focused probe and scan. Diffraction frames use CuPy when a GPU is
+# available and NumPy otherwise. Keep this stack out of the simulator's normal environments.
+[feature.sim]
+platforms = ["linux-64", "linux-64-cuda"]
+
+[feature.sim.dependencies]
+scipy = ">=1.13"
+matplotlib = "*"
+scikit-image = ">=0.17"
+hdf5plugin = "*"
+fabio = "*"
+pillow = "*"
+silx = "*"
+scikit-learn = "*"
+mako = "*"
+numexpr = "*"
+pyopencl = ">=2023"
+pyvkfft = ">=2024"
+pooch = "*"
+pytools = "*"
+cupy-core = ">=14"
+cuda-version = "12.9.*"
+libcufft = "*"
+cuda-nvrtc = "*"
+cuda-cudart-dev = "*"
+
+[feature.sim.pypi-dependencies]
+PyNX = { git = "https://gitlab.esrf.fr/favre/PyNX.git", rev = "5a905b8f598ad913cf4d5f6e9ee3d6b542ecd035" }
+nxtomo = ">=3"
+tomoscan = ">=2.3"
+
 [environments]
 default = ["cpu"]
 cuda = ["cuda"]
+sim = ["sim"]
 
 [activation.env]
 # Blocks run as scripts and import the device library from the project root, and the simulator.
