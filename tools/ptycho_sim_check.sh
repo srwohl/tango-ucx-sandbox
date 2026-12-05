@@ -11,6 +11,11 @@ set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$here"
+if [[ -z ${DEPLOY_ROOT:-} && -f ../deploy.env ]]; then
+    # On a deployed host: pixi, HOME and the caches, which a plain `ssh host command` does not set up.
+    # shellcheck source=/dev/null
+    source ../deploy.env
+fi
 
 usage() {
     sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//' >&2
@@ -40,6 +45,9 @@ while (($#)); do
 done
 
 command -v pixi >/dev/null || { echo "ptycho-sim-check: pixi is required" >&2; exit 1; }
+# Quiet: pixi repeats its manifest warnings on every run. Errors still show.
+pixi() { command pixi --quiet "$@"; }
+echo "ptycho-sim-check: the first run installs the sim environment, which takes some minutes"
 command -v setsid >/dev/null || { echo "ptycho-sim-check: setsid is required for cleanup" >&2; exit 1; }
 [[ $positions =~ ^[1-9][0-9]*$ && $scan_frames =~ ^[1-9][0-9]*$ ]] || {
     echo "ptycho-sim-check: positions and scan-frames must be positive integers" >&2; exit 2;
@@ -77,7 +85,12 @@ xp = array_backend()
 print("backend: numpy" if xp.__name__ == "numpy" else
       "backend: cupy, " + xp.cuda.runtime.getDeviceProperties(0)["name"].decode())
 '
-echo "photons/frame | MB/frame | ratio | ROI band share | GB/s @ 2000 Hz"
+# The ROI: the middle 512 x 512 (1925,1818,512 on the 16M), smaller on smaller frames.
+width=${size%x*} height=${size#*x}
+side=$((width < height ? width : height)); side=$((side < 512 ? side : 512))
+roi="$(((height - side) / 2)),$(((width - side) / 2)),$side"
+echo "ROI $roi (top,left,side)"
+echo "photons/frame | MB/frame | ratio | ROI band share | GB/s @ 2000 Hz | s/frame"
 IFS=, read -r -a sweep <<< "$photons"
 ((${#sweep[@]})) || { echo "ptycho-sim-check: --photons needs a comma-separated list" >&2; exit 2; }
 for value in "${sweep[@]}"; do
@@ -90,7 +103,7 @@ for value in "${sweep[@]}"; do
         exit 1
     }
     generator_json=$(tail -n 1 "$log")
-    stats=$(pixi run -e sim python -m blocks.sources.ptycho_stats "$out" --roi 1925,1818,512) || {
+    stats=$(pixi run -e sim python -m blocks.sources.ptycho_stats "$out" --roi "$roi") || {
         tail -n 40 "$log" >&2
         exit 1
     }
@@ -103,7 +116,8 @@ if generator_frames != stats_frames:
     raise SystemExit(f"generator reported {generator_frames} frames, statistics read {stats_frames}")
 mb = s["median_bytes"] / 1e6
 ratio, share = s["ratio"], s["band_share"]
-print(f"{photons:>14} | {mb:8.3f} | {ratio:5.2f} | {share:14.5f} | {mb * 2:8.3f}")
+seconds = g["seconds"] / generator_frames  # generation and compression per frame, after the setup
+print(f"{photons:>14} | {mb:8.3f} | {ratio:5.2f} | {share:14.5f} | {mb * 2:14.3f} | {seconds:7.3f}")
 ' "$value" "$generator_json" "$stats"
 done
 
@@ -112,7 +126,7 @@ done
 recipe_log="$tmp/recipe.log"
 mkdir -p "$tmp/sandbox-logs"
 export SANDBOX_LOGS="$tmp/sandbox-logs"
-recipe_args=(pixi run -e cuda demo ptycho-sim "--set" "detector.size=\"$size\"" --port 0)
+recipe_args=(pixi --quiet run -e cuda demo ptycho-sim "--set" "detector.size=\"$size\"" --port 0)
 if [[ -n $share ]]; then recipe_args+=(--share "$share"); fi
 setsid "${recipe_args[@]}" >"$recipe_log" 2>&1 &
 recipe_group=$!
