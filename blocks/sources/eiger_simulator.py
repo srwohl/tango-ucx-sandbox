@@ -12,18 +12,21 @@ Without --dataset it sends synthetic frames of --size. With --dataset it replays
 
 import argparse
 import asyncio
+import hashlib
+import json
+import logging
 import threading
 from pathlib import Path
 
 import h5py
 import numpy as np
+import zmq
 from eigersim import config, server, stream_v2
-from eigersim.dataset import compress
+from blocks.sources.frame_source import Cu2OFrameSource, DatasetFrameSource
 
-from blocks.datasets import DATASETS, scan_path
+from blocks.datasets import DATASETS
 
-INVALID = 2**32 - 1
-BLOCK = 53  # frames. The Cu2O files are chunked by this many: reading single frames decompresses them all.
+log = logging.getLogger(__name__)
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--http", required=True, help="host:port of the REST interface")
@@ -37,20 +40,43 @@ DATASET = DATASETS[args.dataset] if args.dataset else None
 DATA = args.data.resolve() if args.data else None
 
 
-def scan_frames(number, shape):
-    """The frames of one recorded Cu2O scan, compressed as the detector sends them."""
-    frames = []
-    with h5py.File(scan_path(DATA, number)) as file:
-        images, bad = file["measured/diffraction_patterns"], file["measured/mask"][:] == 0
-        for begin in range(0, len(images), BLOCK):
-            block = images[begin:begin + BLOCK].astype(np.uint32)
-            block[:, bad] = INVALID
-            frames += [stream_v2.image_data({"threshold_1": compress(image, "bslz4", "cbor")}, shape, 32, "bslz4")
-                       for image in block]
-    return frames
+def detector_frame(frame, compression, stream_format):
+    if stream_format == "cbor":
+        return stream_v2.image_data(frame.payloads, frame.shape, frame.bits, compression)
+    payload = frame.payloads["threshold_1"]
+    encoding = "lz4<" if compression == "lz4" else f"bs{frame.bits}-lz4<"
+    description = dict(htype="dimage_d-1.0", encoding=encoding,
+                       shape=frame.shape[::-1], type=f"uint{frame.bits}", size=len(payload))
+    return (zmq.Frame(payload), json.dumps(description).encode(), hashlib.md5(payload).hexdigest())
 
 
-class Playlist(server.Detector):
+class SourceDetector(server.Detector):
+    """Use a FrameSource for the simulator's recorded and built-in frame pools."""
+
+    def frame_source(self):
+        return DatasetFrameSource(self.dataset, self.shape, self.bit_depths)
+
+    def _build_dataset(self):
+        total_size, frames = 0, []
+        compression, stream_format, channels = self.replay_format
+        for frame in self.frame_source().frames(compression, stream_format, channels):
+            size = sum(map(len, frame.payloads.values()))
+            if total_size + size > self.max_memory:
+                if not frames:
+                    raise ValueError(f"First compressed frame needs {size} bytes, "
+                                     f"but --max-memory is {self.max_memory}")
+                break
+            frames.append(detector_frame(frame, compression, stream_format))
+            total_size += size
+        if not frames:
+            raise ValueError(f"No {compression} image frames found in {self.dataset}")
+        log.info("Loaded %d frames in %.1f MB", len(frames), total_size * 1e-6)
+        self.frames = frames
+        self.config["bit_depth_image"]["value"] = frame.bits
+        self.loaded_format = self.replay_format
+
+
+class Playlist(SourceDetector):
     """Replays the recorded scans of a dataset one after another, one per series, and then from the start."""
 
     def __init__(self, *arguments, **options):
@@ -64,7 +90,8 @@ class Playlist(server.Detector):
     def load(self, number):
         with self.lock:
             if number not in self.ready:
-                self.ready[number] = scan_frames(number, self.shape)
+                source = Cu2OFrameSource(DATA, number, self.shape)
+                self.ready[number] = [detector_frame(frame, "bslz4", "cbor") for frame in source.frames()]
             return self.ready[number]
 
     def _build_dataset(self):
@@ -87,6 +114,7 @@ host, port = args.http.rsplit(":", 1)
 # The simulator has no detector of these sizes. Its EIGER2 profile takes the size of one.
 options = ["--model", "eiger2-16m", "--host", host, "--port", port, "--zmq-v2", args.stream,
            "--zmq", f"tcp://{host}:*"]  # Stream V1, which is not used
+server.Detector = SourceDetector
 if DATASET:
     config.DETECTOR_MODELS["eiger2-16m"] = (*DATASET.detector, "1.8.0")
     if DATASET.scans:
