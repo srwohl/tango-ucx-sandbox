@@ -35,6 +35,32 @@ def parse_size(value):
     return width, height
 
 
+def fast_fft_size(n):
+    """The smallest even integer >= n whose prime factors are only 2, 3 and 5."""
+    size = n + n % 2
+    while True:
+        rest = size
+        for prime in (2, 3, 5):
+            while rest % prime == 0:
+                rest //= prime
+        if rest == 1:
+            return size
+        size += 2
+
+
+def far_field_probe(geometry, fft_size, defocus):
+    """The probe of a square lens, from its pupil in the detector plane (no near-field propagation limit)."""
+    dtheta = geometry.pixel / geometry.distance
+    center = fft_size // 2
+    angles = (np.arange(fft_size) - center) * dtheta
+    tx, ty = np.meshgrid(angles, angles)
+    half = geometry.aperture / (2 * geometry.focal_length)
+    pupil = (np.abs(tx) <= half) & (np.abs(ty) <= half)
+    field = pupil * np.exp(1j * np.pi * defocus * (tx ** 2 + ty ** 2) / geometry.wavelength)
+    probe = np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(field)))
+    return probe.astype(np.complex64)
+
+
 def py_nx_model(args, fft_size):
     """Build the object, focused probe and scan with PyNX, without making a data cube."""
     os.environ.setdefault("PYNX_PU", "cpu")
@@ -84,13 +110,20 @@ def py_nx_model(args, fft_size):
         obj = np.exp(-0.15 * amplitude + 1j * (2 * np.pi * amplitude)).astype(np.complex64)
         obj_info = {"type": "custom"}
 
+    if geometry.aperture and geometry.focal_length:
+        probe, probe_info = far_field_probe(geometry, fft_size, args.defocus), {}
+    else:
+        probe = None
+        probe_info = {"type": "focus", "shape": (fft_size, fft_size),
+                      "aperture": (geometry.aperture, geometry.aperture),
+                      "focal_length": geometry.focal_length,
+                      "defocus": args.defocus}
+
     simulation = Simulation(
         obj=obj,
         obj_info=obj_info,
-        probe_info={"type": "focus", "shape": (fft_size, fft_size),
-                    "aperture": (geometry.aperture, geometry.aperture),
-                    "focal_length": geometry.focal_length,
-                    "defocus": args.defocus},
+        probe=probe,
+        probe_info=probe_info,
         scan_info={"type": args.scan, "n_scans": args.positions,
                    "scan_step_pix": args.step * 1e-6 / object_pixel, "integer_values": True},
         data_info={"wavelength": wavelength, "detector_distance": detector_distance,
@@ -99,7 +132,8 @@ def py_nx_model(args, fft_size):
         prec="single",
     )
     simulation.make_obj()
-    simulation.make_probe()
+    if probe is None:
+        simulation.make_probe()
     simulation.make_scan()
     extent = calc_obj_shape(*simulation.scan.values, probe_shape=simulation.probe.values.shape)
     simulation.make_obj_true(extent)
@@ -122,7 +156,7 @@ def array_backend():
 
 def frames(args, width, height):
     """Yield Poisson sampled detector images from PyNX's object/probe/scan model."""
-    fft_size = max(width, height)
+    fft_size = fast_fft_size(max(width, height))
     object_, probe, posx, posy, object_pixel, get_view_coord = py_nx_model(args, fft_size)
     xp = array_backend()
     use_gpu = xp is not np
@@ -218,7 +252,12 @@ def run(args):
     median_bytes = float(np.median(sizes))
     if median_bytes.is_integer():
         median_bytes = int(median_bytes)
-    result = {"frames": len(sizes), "median_bytes": median_bytes,
+    xp = array_backend()
+    backend = {"backend": "numpy"}
+    if xp is not np:
+        backend = {"backend": "cupy",
+                   "gpu": xp.cuda.runtime.getDeviceProperties(0)["name"].decode()}
+    result = {**backend, "frames": len(sizes), "median_bytes": median_bytes,
               "max_bytes": max(sizes), "ratio": decoded_bytes / median_bytes,
               "seconds": elapsed}
     print(json.dumps(result), flush=True)

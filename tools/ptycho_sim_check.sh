@@ -71,6 +71,12 @@ trap 'exit 130' INT TERM
 
 # Parse the generator's final JSON line and its HDF5 band statistics. Bytes are converted to decimal MB,
 # and MB/frame times 2000 Hz is decimal GB/s for the compressed stream at that acquisition rate.
+pixi run -e sim python -c '
+from blocks.ptycho_sim import array_backend
+xp = array_backend()
+print("backend: numpy" if xp.__name__ == "numpy" else
+      "backend: cupy, " + xp.cuda.runtime.getDeviceProperties(0)["name"].decode())
+'
 echo "photons/frame | MB/frame | ratio | ROI band share | GB/s @ 2000 Hz"
 IFS=, read -r -a sweep <<< "$photons"
 ((${#sweep[@]})) || { echo "ptycho-sim-check: --photons needs a comma-separated list" >&2; exit 2; }
