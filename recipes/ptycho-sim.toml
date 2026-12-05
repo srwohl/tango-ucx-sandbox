@@ -1,0 +1,24 @@
+# Synthetic ptychography input on the detector simulator. The small Tango control device writes its
+# pending settings over HTTP; the first arm generates the initial compressed pool.
+
+[detector]
+program = "sources/eiger_simulator"
+ptycho_control = true
+stop_group = true
+size = "4148x4362"
+http = "127.0.0.1:{port.http}"
+stream = "tcp://127.0.0.1:{port.stream}"
+
+[settings]
+block = "control/ptycho_settings"
+publishes = false
+detector = "http://127.0.0.1:{port.http}"
+
+[front]
+block = "sources/eiger_stream"
+stream = "tcp://127.0.0.1:{port.stream}"
+pullers = 2
+queue = 1000
+budget_mib = 1024
+start_every = 0
+show = true

@@ -95,12 +95,15 @@ class Launcher:
                 time.sleep(0.2)
         sys.exit(f"no Tango database answers at {os.environ['TANGO_HOST']}")
 
-    def program(self, name, command, show=False, once=False):
-        """Starts a program. `show` prints its output here. Unless `once`, it must keep running."""
+    def program(self, name, command, show=False, once=False, stop_group=False):
+        """Starts a program. `show` prints its output here. Unless `once`, it must keep running.
+
+        For programs that start subprocesses, `stop_group` sends shutdown signals to the entire group.
+        """
         output = None if show else open(self.logs / f"{name}.log", "w")
         # Its own process group, so Ctrl-C reaches only the launcher and the stop order holds.
         process = subprocess.Popen(command, stdout=output, stderr=output, process_group=0)
-        self.running.append((name, process))
+        self.running.append((name, process, stop_group))
         if once:
             self.once.add(name)
         return process.pid
@@ -151,7 +154,7 @@ class Launcher:
     def wait(self):
         """Returns when a program stops, or on Ctrl-C."""
         while True:
-            for name, process in self.running:
+            for name, process, _ in self.running:
                 code = process.poll()
                 if code is not None and not (name in self.once and code == 0):
                     log = self.logs / f"{name}.log"
@@ -162,13 +165,24 @@ class Launcher:
     def _stop(self):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        for _, process in reversed(self.running):
-            process.terminate()
+        for _, process, stop_group in reversed(self.running):
+            if stop_group:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            else:
+                process.terminate()
             try:
                 process.wait(5)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+            if stop_group:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
         shutil.rmtree(self.trace, ignore_errors=True)
         if self.attach:
             for server, name in self.registered:
